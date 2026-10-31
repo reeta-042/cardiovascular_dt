@@ -1,0 +1,15 @@
+/zerod_scripts/
+/build_plan.md
+/CardioVascular Digital Twin(2).png
+/archive/
+/ehr_scripts/
+/dataset/
+__pycache__/
+/.pytest_cache/
+/docs/
+/EVENT_TWIN_ARCHITECTURE.md
+/EVENT_TWIN_CHANGES.md
+/new_architecture_readme.md
+/README.md
+/tests/
+/cardiotwin_population_data/

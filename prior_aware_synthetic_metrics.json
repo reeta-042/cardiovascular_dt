@@ -1,0 +1,78 @@
+{
+  "validation_status": "synthetic_only",
+  "clinical_retraining_status": "blocked_missing_paired_ehr_sensor_data",
+  "dataset": "synthetic_wave_features.npz",
+  "split": "deterministic_index_split (no patient ids in synthetic data)",
+  "n_test": 129,
+  "plausible_test_fraction": 0.43,
+  "notes": [
+    "Synthetic EHR priors are oracle-plus-noise; this is a controlled architecture test, not real EHR performance.",
+    "SBP/DBP/MAP/PP are produced through the frozen phi_M surrogate.",
+    "Evaluation is restricted to samples whose TRUE pressures are plausible (60-220 / 30-140 mmHg), where the surrogate is a meaningful reference.",
+    "No claim of clinical validation is made."
+  ],
+  "arms": {
+    "sensor_only": {
+      "sbp_rmse": 56.52864485649159,
+      "dbp_rmse": 35.05437791647699,
+      "map_rmse": 42.3808642827056,
+      "pp_rmse": 22.867623166824362,
+      "sbp_mae": 43.100286439407704,
+      "dbp_mae": 25.843231289885765,
+      "theta_mae": {
+        "R": 0.1435876123664915,
+        "C": 0.098252207733864,
+        "HR": 2.7537293249322463,
+        "SV": 28.189011004544042
+      },
+      "hr_rmse": 3.349454028406122
+    },
+    "prior_only": {
+      "sbp_rmse": 44.71449949901302,
+      "dbp_rmse": 36.771767205412345,
+      "map_rmse": 38.34397721951019,
+      "pp_rmse": 22.150109615106967,
+      "sbp_mae": 34.00320150685865,
+      "dbp_mae": 27.524423259173254,
+      "theta_mae": {
+        "R": 0.16511900064557097,
+        "C": 0.16069822371468062,
+        "HR": 8.168087064757827,
+        "SV": 11.948149806769319
+      },
+      "hr_rmse": 10.650503528492068
+    },
+    "bayesian_fusion": {
+      "sbp_rmse": 27.905912768944933,
+      "dbp_rmse": 18.4105211542643,
+      "map_rmse": 21.24691895342375,
+      "pp_rmse": 12.528884117094977,
+      "sbp_mae": 21.18396398263384,
+      "dbp_mae": 13.491953738900119,
+      "theta_mae": {
+        "R": 0.10780702766376712,
+        "C": 0.07977652528832677,
+        "HR": 2.626851726805175,
+        "SV": 12.079317681304868
+      },
+      "hr_rmse": 3.2537556166879926
+    },
+    "prior_aware_learned": {
+      "sbp_rmse": 29.957315251363596,
+      "dbp_rmse": 19.54419167583634,
+      "map_rmse": 22.720222139102187,
+      "pp_rmse": 13.167599835527634,
+      "sbp_mae": 22.173208606335542,
+      "dbp_mae": 14.436487390089404,
+      "theta_mae": {
+        "R": 0.11356268372646598,
+        "C": 0.08655031984166582,
+        "HR": 2.3463953890541727,
+        "SV": 11.824443343997926
+      },
+      "hr_rmse": 2.905678532363015
+    }
+  },
+  "artifact": "./prior_aware_synthetic.ckpt",
+  "created_utc": "2026-10-23T02:27:15Z"
+}
