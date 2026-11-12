@@ -84,23 +84,24 @@ def build_longitudinal_features(df_long: pd.DataFrame) -> pd.DataFrame:
 
 
 if __name__ == "__main__":
-    demo = pd.DataFrame({
-        "patient_id": [1, 1, 1, 2, 2],
-        "visit_date": pd.to_datetime(
-            ["2024-01-01", "2024-04-01", "2024-08-01", "2024-02-01", "2024-06-01"]
-        ),
-        "sbp": [128, 135, 142, 118, 120],
-        "dbp": [82, 85, 90, 76, 78],
-        "heart_rate": [72, 75, 78, 68, 70],
-        "total_chol": [190, 195, 200, 170, 172],
-        "hdl": [45, 44, 43, 55, 54],
-        "ldl": [120, 125, 130, 90, 92],
-        "glucose": [95, 98, 102, 85, 86],
-        "creatinine": [0.9, 0.9, 1.0, 0.8, 0.8],
-        "bmi": [27.5, 27.8, 28.0, 22.1, 22.3],
-        "age": [55, 55, 55, 40, 40],
-        "sex": ["M", "M", "M", "F", "F"],
-        "smoker": [1, 1, 1, 0, 0],
-        "diabetes": [0, 0, 0, 0, 0],
-    })
-    print(build_longitudinal_features(demo))
+    pass
+    # demo = pd.DataFrame({
+    #     "patient_id": [1, 1, 1, 2, 2],
+    #     "visit_date": pd.to_datetime(
+    #         ["2024-01-01", "2024-04-01", "2024-08-01", "2024-02-01", "2024-06-01"]
+    #     ),
+    #     "sbp": [128, 135, 142, 118, 120],
+    #     "dbp": [82, 85, 90, 76, 78],
+    #     "heart_rate": [72, 75, 78, 68, 70],
+    #     "total_chol": [190, 195, 200, 170, 172],
+    #     "hdl": [45, 44, 43, 55, 54],
+    #     "ldl": [120, 125, 130, 90, 92],
+    #     "glucose": [95, 98, 102, 85, 86],
+    #     "creatinine": [0.9, 0.9, 1.0, 0.8, 0.8],
+    #     "bmi": [27.5, 27.8, 28.0, 22.1, 22.3],
+    #     "age": [55, 55, 55, 40, 40],
+    #     "sex": ["M", "M", "M", "F", "F"],
+    #     "smoker": [1, 1, 1, 0, 0],
+    #     "diabetes": [0, 0, 0, 0, 0],
+    # })
+    # print(build_longitudinal_features(demo))

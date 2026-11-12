@@ -6,11 +6,6 @@ Includes:
   - AHA/ACC Blood Pressure category
   - 2013 ACC/AHA Pooled Cohort Equations (10-year ASCVD risk)
   - CKD-EPI 2021 eGFR (kidney function, race-free version)
-
-Stroke-specific scoring (CHA2DS2-VASc and its annual stroke-risk table) is
-deliberately out of scope for this product. The historical implementation is
-preserved under archive/stroke_scope_v0/ and must not be imported by active
-code.
 """
 
 import math
@@ -33,10 +28,6 @@ def mean_arterial_pressure(sbp: float, dbp: float) -> float:
 
 def bp_category(sbp: float, dbp: float) -> str:
     """2017 ACC/AHA guideline categories."""
-    # Crisis check MUST come first: it was previously last in an elif
-    # chain, making it unreachable -- Stage 2 (>=140/90) always matched
-    # and returned before Crisis (>=180/120) was ever checked, even
-    # though every crisis reading is also >=140/90.
     if sbp >= 180 or dbp >= 120:
         return "Hypertensive Crisis"
     elif sbp < 120 and dbp < 80:
@@ -75,8 +66,6 @@ def egfr_ckd_epi_2021(creatinine_mgdl: float, age: int, sex: str) -> float:
 # 2013 ACC/AHA Pooled Cohort Equations -- 10-year ASCVD risk
 # (Simplified faithful implementation; coefficients from Goff et al. 2013)
 # Valid for ages 40-79, non-diabetic OR diabetic (flag included),
-# with/without statin -- this version omits statin/aspirin therapy terms
-# for simplicity; extend as needed.
 # ---------------------------------------------------------------------
 _PCE_COEFFICIENTS = {
     ("white", "F"): dict(
@@ -112,11 +101,10 @@ def ascvd_10yr_risk(age: int, sex: str, race: str, total_chol: float,
     Returns 10-year ASCVD risk as a percentage (0-100).
     race: 'white' or 'black' (Pooled Cohort Equations only validated
           for these two groups; for other groups the White equation is
-          typically used as the closest available approximation --
-          note this is a known limitation of the PCE, be transparent
-          about it in your app).
+          typically used as the closest available approximation)
     sex: 'M' or 'F'
     """
+    
     sex = sex.upper()[0]
     race = race.lower()
     if race not in ("white", "black"):
@@ -153,11 +141,12 @@ def ascvd_10yr_risk(age: int, sex: str, race: str, total_chol: float,
 
 
 if __name__ == "__main__":
-    # quick test
-    print("BMI:", bmi(78, 1.75))
-    print("MAP:", mean_arterial_pressure(150, 95))
-    print("BP category:", bp_category(150, 95))
-    print("eGFR:", egfr_ckd_epi_2021(1.1, 55, "M"))
-    print("ASCVD 10yr risk %:", ascvd_10yr_risk(
-        age=55, sex="M", race="white", total_chol=213, hdl=50,
-        sbp=140, bp_treated=False, smoker=True, diabetes=False))
+    # Quick smoke test (uncomment to inspect the deterministic scores).
+    # print("BMI:", bmi(78, 1.75))
+    # print("MAP:", mean_arterial_pressure(150, 95))
+    # print("BP category:", bp_category(150, 95))
+    # print("eGFR:", egfr_ckd_epi_2021(1.1, 55, "M"))
+    # print("ASCVD 10yr risk %:", ascvd_10yr_risk(
+    #     age=55, sex="M", race="white", total_chol=213, hdl=50,
+    #     sbp=140, bp_treated=False, smoker=True, diabetes=False))
+    pass

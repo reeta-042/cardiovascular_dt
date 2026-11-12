@@ -1,15 +1,66 @@
-/zerod_scripts/
-/build_plan.md
-/CardioVascular Digital Twin(2).png
-/archive/
-/ehr_scripts/
-/dataset/
-__pycache__/
-/.pytest_cache/
-/docs/
-/EVENT_TWIN_ARCHITECTURE.md
-/EVENT_TWIN_CHANGES.md
-/new_architecture_readme.md
-/README.md
-/tests/
+# ---------------------------------------------------------------------------
+# Generated / credentialed data and model artifacts. Never commit these.
+# Existing tracked artifacts stay tracked; this stops new ones being added.
+# ---------------------------------------------------------------------------
 /cardiotwin_population_data/
+/dataset/
+/data/
+/training/
+/zerod_scripts/
+/tests/
+/ehr_scripts/
+/docs/
+/archive/
+
+*.npz
+*.npy
+*.ckpt
+*.onnx
+*.tflite
+*.pkl
+*.joblib
+!deploy_feature_stats.npz
+!cardiosynx.ckpt
+!backbone_features_best.ckpt
+/prior_aware_synthetic_metrics.json
+/prior_aware_synthetic.ckpt
+/prior_aware_cohort.ckpt
+/sensor_cohort.ckpt
+/prior_aware_cohort_metrics.json
+/prior_aware_cohort_manifest.json
+/gate_g_report.json
+/readmes/
+#From training folder
+
+/train_part_two.py
+/splits.py
+/download_population_data.py
+/datasets.py
+
+
+
+# --- Python -----------------------------------------------------------------
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# --- Environments / secrets -------------------------------------------------
+.env
+.env.*
+.venv/
+venv/
+secrets/
+
+# --- Editors / OS -----------------------------------------------------------
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+
+# --- Large/source-inappropriate inputs -------------------------------------
+/papers to be reviewed/

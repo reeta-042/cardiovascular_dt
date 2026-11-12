@@ -6,10 +6,9 @@ synthetic-only model as clinically validated.
 
 from __future__ import annotations
 
-import json
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Dict, Optional
+from typing import Dict
 
 from deployment.config import settings
 
@@ -29,7 +28,6 @@ class Artifact:
         return {
             "name": self.name,
             "kind": self.kind,
-            "validation_status": self.validation_status,
             "purpose": self.purpose,
             "present": self.exists(),
         }
@@ -43,17 +41,17 @@ ARTIFACTS: Dict[str, Artifact] = {
     "phi_M_surrogate": Artifact(
         "phi_M_surrogate", settings.phi_checkpoint, "mindspore_checkpoint",
         "research_only",
-        "theta -> SBP/DBP/MAP/PP surrogate"),
+        "theta -> SBP/DBP/MAP/PP surrogate; training/eval only, not serving"),
     "phi_norm_stats": Artifact(
         "phi_norm_stats", settings.phi_norm_stats, "npz",
         "deterministic", "surrogate input/output normalization"),
     "feature_stats": Artifact(
         "feature_stats", settings.feature_stats, "npz",
         "deterministic", "sensor feature normalization"),
-    "prior_aware_synthetic": Artifact(
-        "prior_aware_synthetic", settings.prior_aware_checkpoint,
+    "cardiosynx": Artifact(
+        "cardiosynx", settings.cardiosynx_checkpoint,
         "mindspore_checkpoint", "synthetic_only",
-        "prior-aware model trained without paired clinical data"),
+        "CardioSynx paired ECG/PPG + EHR prior model"),
 }
 
 _phi = None
@@ -77,6 +75,13 @@ def load_phi_surrogate():
 
 
 def theta_to_pressures(theta) -> dict:
+    """SURROGATE bridge -- training/evaluation only, never serving.
+
+    Serving and the analysis report use the exact solver via
+    `physiology.numerical_windkessel.pressure_dict`. This helper remains for
+    surrogate-parity tests and offline evaluation; do not call it from the API
+    or twin.
+    """
     import numpy as np
     import mindspore as ms
 
@@ -88,11 +93,3 @@ def theta_to_pressures(theta) -> dict:
     row = out.reshape(-1)[:4]
     return {k: float(row[i]) for i, k in
             enumerate(("SBP", "DBP", "MAP", "PP"))}
-
-
-def prior_aware_metrics() -> Optional[dict]:
-    path = settings.root_dir / "prior_aware_synthetic_metrics.json"
-    if not path.exists():
-        return None
-    with open(path, encoding="utf-8") as fh:
-        return json.load(fh)

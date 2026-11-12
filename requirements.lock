@@ -1,0 +1,15 @@
+# Exact versions verified in the reference environment (Python 3.9.23).
+# Regenerate with `pip freeze` when intentionally upgrading; MindSpore 2.9
+# requires the NumPy 1.26 ABI.
+numpy==1.26.4
+scipy==1.13.1
+pandas==2.3.1
+scikit-learn==1.6.1
+mindspore==2.9.0
+fastapi==0.128.8
+uvicorn==0.39.0
+pydantic==2.13.5
+pytesseract==0.3.13
+easyocr==1.7.2
+PyMuPDF==1.26.5
+Pillow==11.3.0

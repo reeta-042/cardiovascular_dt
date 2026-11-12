@@ -1,8 +1,7 @@
 """Optional ML-derived EHR values (hypertension trajectory).
 
 Research-only: if no trained model artifact is present the value is skipped
-with an explicit reason. No stroke or other non-hypertension target is
-computed here.
+with an explicit reason. 
 """
 
 from __future__ import annotations
@@ -53,30 +52,31 @@ def compute_ml_derived_parameters(static: dict, rule_derived: dict, sex: str,
 
 
 if __name__ == "__main__":
-    # Collect the full chain live: step 3 -> step 4 -> step 5, on the
-    # same messy sample used throughout (creatinine conflict, glucose
-    # misread) so you see ML-derived slot in right where rule-derived left
-    # off, using the SAME static dict -- no re-typing of patient data.
-    from ehr.extraction import extract_fields_from_text
-    from ehr.derived import compute_rule_derived_parameters
+    # # Collect the full chain live: step 3 -> step 4 -> step 5, on the
+    # # same messy sample used throughout (creatinine conflict, glucose
+    # # misread) so you see ML-derived slot in right where rule-derived left
+    # # off, using the SAME static dict -- no re-typing of patient data.
+    # from ehr.extraction import extract_fields_from_text
+    # from ehr.derived import compute_rule_derived_parameters
 
-    reconciled = extract_fields_from_text(
-        "Age: 58\nBP: 148/95 mmHg\nCreatinine: 1.2\n"
-        "Weight: 88 kg\nHeight: 172 cm",
-        source_engine="demo", confidence=1.0,
-    ).to_flat_dict()
-    rd, _ = compute_rule_derived_parameters(reconciled, sex="M")
+    # reconciled = extract_fields_from_text(
+    #     "Age: 58\nBP: 148/95 mmHg\nCreatinine: 1.2\n"
+    #     "Weight: 88 kg\nHeight: 172 cm",
+    #     source_engine="demo", confidence=1.0,
+    # ).to_flat_dict()
+    # rd, _ = compute_rule_derived_parameters(reconciled, sex="M")
 
-    ml_derived, ml_skipped = compute_ml_derived_parameters(
-        reconciled, rd, sex="M", smoker=True, diabetes=False
-    )
+    # ml_derived, ml_skipped = compute_ml_derived_parameters(
+    #     reconciled, rd, sex="M", smoker=True, diabetes=False
+    # )
 
-    print("=== Static (step 3) ===")
-    print(reconciled)
-    print("\n=== Rule-derived (step 4) ===")
-    print(rd)
-    print("\n=== ML-derived (step 5) ===")
-    print(ml_derived)
-    print("\n=== ML-derived skipped/caveats ===")
-    for k, v in ml_skipped.items():
-        print(f"{k:32s} : {v}")
+    # print("=== Static (step 3) ===")
+    # print(reconciled)
+    # print("\n=== Rule-derived (step 4) ===")
+    # print(rd)
+    # print("\n=== ML-derived (step 5) ===")
+    # print(ml_derived)
+    # print("\n=== ML-derived skipped/caveats ===")
+    # for k, v in ml_skipped.items():
+    #     print(f"{k:32s} : {v}")
+    pass

@@ -43,6 +43,7 @@ import pandas as pd
 CVP_DEFAULT_MMHG = 5.0          # central venous pressure; normal ~2-8
 CARDIAC_INDEX_DEFAULT = 3.0     # L/min/m2; normal resting range ~2.5-4.0
 MMHG_S_PER_ML_TO_DYN = 1333.22  # 1 mmHg*s/mL = 1333.22 dyn*s/cm^5
+#these harcoded variables are gotten from where and how are they used
 
 # plausibility bounds for flow values read from a record
 FLOW_RANGES = {
@@ -95,7 +96,7 @@ def windkessel_parameters(sbp: float, dbp: float, hr: float, co_lmin: float,
                           cvp: float = CVP_DEFAULT_MMHG) -> dict:
     pp = sbp - dbp
     mean_ap = dbp + pp / 3.0
-    co_ml_s = co_lmin * 1000.0 / 60.0
+    co_ml_s = co_lmin * 1000.0 / 60.0 #(what is this variable for)
     sv_ml = co_lmin * 1000.0 / hr
     r = (mean_ap - cvp) / co_ml_s
     c = sv_ml / pp
@@ -246,43 +247,44 @@ def compute_hemodynamic_parameters(static: dict, ml_derived: dict | None = None,
 
 
 if __name__ == "__main__":
-    import json
-    from training.features import build_longitudinal_features
-    from ehr.derived import compute_rule_derived_parameters
-    from ehr.ml_derived import compute_ml_derived_parameters
+    # import json
+    # from training.features import build_longitudinal_features
+    # from ehr.derived import compute_rule_derived_parameters
+    # from ehr.ml_derived import compute_ml_derived_parameters
 
-    # Stand-in for the (not yet built) visit store: 4 visits, one patient.
-    visits = pd.DataFrame({
-        "patient_id": [101] * 4,
-        "visit_date": pd.to_datetime(["2024-01-01", "2024-04-01", "2024-07-01", "2024-10-01"]),
-        "sbp": [132, 138, 144, 150], "dbp": [84, 87, 90, 93],
-        "heart_rate": [76, 78, 79, 81], "total_chol": [205, 208, 210, 212],
-        "hdl": [45, 44, 44, 43], "ldl": [128, 130, 132, 135],
-        "glucose": [98, 100, 102, 104], "creatinine": [0.95, 0.96, 0.97, 0.98],
-        "bmi": [28.0, 28.3, 28.6, 28.9], "age": [61] * 4, "sex": ["M"] * 4,
-        "smoker": [0] * 4, "diabetes": [0] * 4,
-    })
+    # # Stand-in for the (not yet built) visit store: 4 visits, one patient.
+    # visits = pd.DataFrame({
+    #     "patient_id": [101] * 4,
+    #     "visit_date": pd.to_datetime(["2024-01-01", "2024-04-01", "2024-07-01", "2024-10-01"]),
+    #     "sbp": [132, 138, 144, 150], "dbp": [84, 87, 90, 93],
+    #     "heart_rate": [76, 78, 79, 81], "total_chol": [205, 208, 210, 212],
+    #     "hdl": [45, 44, 44, 43], "ldl": [128, 130, 132, 135],
+    #     "glucose": [98, 100, 102, 104], "creatinine": [0.95, 0.96, 0.97, 0.98],
+    #     "bmi": [28.0, 28.3, 28.6, 28.9], "age": [61] * 4, "sex": ["M"] * 4,
+    #     "smoker": [0] * 4, "diabetes": [0] * 4,
+    # })
 
-    latest = visits.sort_values("visit_date").iloc[-1]
-    static = {"sbp": float(latest.sbp), "dbp": float(latest.dbp),
-              "heart_rate": float(latest.heart_rate), "age": 61.0,
-              "total_chol": 212.0, "hdl": 43.0, "ldl": 135.0, "glucose": 104.0,
-              "creatinine": 0.98, "height_cm": 172.0, "weight_kg": 85.5}
+    # latest = visits.sort_values("visit_date").iloc[-1]
+    # static = {"sbp": float(latest.sbp), "dbp": float(latest.dbp),
+    #           "heart_rate": float(latest.heart_rate), "age": 61.0,
+    #           "total_chol": 212.0, "hdl": 43.0, "ldl": 135.0, "glucose": 104.0,
+    #           "creatinine": 0.98, "height_cm": 172.0, "weight_kg": 85.5}
 
-    rule, _ = compute_rule_derived_parameters(static, sex="M")
-    feats = build_longitudinal_features(visits).iloc[0].to_dict()
-    ml, _ = compute_ml_derived_parameters(static, rule, sex="M",
-                                          longitudinal_features=feats)
-    trend = bp_trend_per_month(visits)
+    # rule, _ = compute_rule_derived_parameters(static, sex="M")
+    # feats = build_longitudinal_features(visits).iloc[0].to_dict()
+    # ml, _ = compute_ml_derived_parameters(static, rule, sex="M",
+    #                                       longitudinal_features=feats)
+    # trend = bp_trend_per_month(visits)
 
-    print("=== Case A: flow ASSUMED (no echo in the record) ===")
-    hemo, skipped = compute_hemodynamic_parameters(static, ml, trend, horizon_months=12)
-    print(json.dumps(hemo, indent=2))
-    print("skipped:", skipped)
+    # print("=== Case A: flow ASSUMED (no echo in the record) ===")
+    # hemo, skipped = compute_hemodynamic_parameters(static, ml, trend, horizon_months=12)
+    # print(json.dumps(hemo, indent=2))
+    # print("skipped:", skipped)
 
-    print("\n=== Case B: same patient, echo stroke volume available (70 mL) ===")
-    hemo_b, _ = compute_hemodynamic_parameters({**static, "stroke_volume_ml": 70.0},
-                                               ml, trend, horizon_months=6)
-    print(json.dumps({k: hemo_b[k] for k in
-                      ("flow_source", "confidence", "baseline",
-                       "projected_if_trend_continues")}, indent=2))
+    # print("\n=== Case B: same patient, echo stroke volume available (70 mL) ===")
+    # hemo_b, _ = compute_hemodynamic_parameters({**static, "stroke_volume_ml": 70.0},
+    #                                            ml, trend, horizon_months=6)
+    # print(json.dumps({k: hemo_b[k] for k in
+    #                   ("flow_source", "confidence", "baseline",
+    #                    "projected_if_trend_continues")}, indent=2))
+    pass

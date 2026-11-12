@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -73,7 +73,54 @@ class FusionRequest(BaseModel):
     ppg: Optional[List[float]] = None
     fs: float = Field(default=125.0, gt=0.0)
     timestamp: Optional[float] = None
+    model: Literal["cardiosynx", "bayesian"] = "cardiosynx"
 
 
 class PredictRequest(FusionRequest):
     include_report: bool = True
+
+
+class HealthResponse(BaseModel):
+    status: str
+    api: Dict[str, Any]
+    components: Dict[str, Dict[str, Any]]
+    artifacts: Dict[str, Dict[str, Any]]
+    validation_status: Dict[str, str]
+
+
+class PriorResponse(BaseModel):
+    theta_names: List[str]
+    record_id: Optional[str] = None
+    mean: List[float]
+    covariance: List[List[float]]
+    quality: float
+    source: str
+    version: str
+    timestamp: float
+    inputs_used: List[str] = Field(default_factory=list)
+    assumptions: List[str] = Field(default_factory=list)
+    validation_status: str
+
+
+class SensorObservationResponse(BaseModel):
+    patient_id: Optional[str] = None
+    theta_names: List[str] = ["R", "C", "HR", "SV"]
+    theta_mean: List[float]
+    theta_cov: List[List[float]]
+    quality: float = Field(ge=0.0, le=1.0)
+    features: Dict[str, float]
+    fs: float
+    source: str = "sensor"
+    timestamp: Optional[float] = None
+
+
+class FusionResponse(BaseModel):
+    api_version: str
+    patient_id: str
+    fusion: Dict[str, Any]
+    pressures: Dict[str, float]
+    plausible: bool
+    report: Optional[Dict[str, Any]] = None
+    twin_state: Optional[Dict[str, Any]] = None
+    prognosis: Optional[Dict[str, Any]] = None
+    validation_status: Dict[str, Any]

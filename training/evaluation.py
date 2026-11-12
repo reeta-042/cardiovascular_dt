@@ -1,4 +1,4 @@
-"""Shared evaluation metrics for training and gates."""
+"""Shared evaluation metrics for training"""
 
 from __future__ import annotations
 

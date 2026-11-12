@@ -44,7 +44,7 @@ SCHEMA_VERSION = 1
 
 # Reported in every analysis report so a number can be traced to the
 # checkpoint that produced it.
-MODEL_VERSION = "backbone_features_best.ckpt"
+MODEL_VERSION = "cardiosynx.ckpt"
 
 # The ONLY values `State.active_dynamic_state` may take. "medication" is the
 # only one implemented so far; the other two are documented stubs
@@ -708,8 +708,9 @@ class EHRUpdateEvent(Event):
                       rule_based needs that are not on a single lab report.
 
     Stroke note: `rule_derived` may contain cha2ds2_vasc_* scores; the twin
-    ignores them (hypertension-only scope), but the payload keeps them
-    because these EHR files are shipped unmodified.
+    and the analysis report drop them (hypertension-only scope), but the
+    event payload keeps them for audit because these EHR files are shipped
+    unmodified.
     """
 
     static: Dict[str, Any] = field(default_factory=dict)

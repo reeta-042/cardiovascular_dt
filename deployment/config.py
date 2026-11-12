@@ -34,12 +34,16 @@ class Settings:
         default_factory=lambda: _float("CARDIOTWIN_SENSOR_TIMEOUT_S", 30.0))
     max_store_patients: int = field(
         default_factory=lambda: _int("CARDIOTWIN_MAX_STORE_PATIENTS", 500))
+    audit_dir: Optional[Path] = field(
+        default_factory=lambda: (
+            Path(os.environ["CARDIOTWIN_AUDIT_DIR"])
+            if os.environ.get("CARDIOTWIN_AUDIT_DIR") else None))
     root_dir: Path = ROOT
     sensor_checkpoint: Path = ROOT / "backbone_features_best.ckpt"
     phi_checkpoint: Path = ROOT / "phi_M_surrogate.ckpt"
     phi_norm_stats: Path = ROOT / "phi_M_norm_stats.npz"
     feature_stats: Path = ROOT / "deploy_feature_stats.npz"
-    prior_aware_checkpoint: Path = ROOT / "prior_aware_synthetic.ckpt"
+    cardiosynx_checkpoint: Path = ROOT / "cardiosynx.ckpt"
 
     @property
     def auth_enabled(self) -> bool:
@@ -51,6 +55,7 @@ class Settings:
             "max_upload_mb": self.max_upload_mb,
             "sensor_timeout_s": self.sensor_timeout_s,
             "max_store_patients": self.max_store_patients,
+            "audit": str(self.audit_dir) if self.audit_dir else "disabled",
         }
 
 

@@ -34,6 +34,47 @@ def grouped_split(patient_ids, train_frac: float = 0.70,
     return train, val, test
 
 
+def temporal_split(timestamps, train_frac: float = 0.70,
+                   val_frac: float = 0.15
+                   ) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Time-forward split for repeated visits: past -> future.
+
+    Rows are ordered by `timestamps` and cut so that all rows sharing a
+    timestamp stay on the same side. A patient MAY appear in both train and
+    test: that is intentional for forecasting later visits, but evaluation
+    must still aggregate per patient. For a diagnostic model (not a
+    forecast), use `grouped_split` instead.
+    """
+    ts = np.asarray(timestamps, dtype=np.float64)
+    if ts.ndim != 1 or ts.size == 0:
+        raise ValueError("timestamps must be a non-empty 1-D sequence")
+    if not np.all(np.isfinite(ts)):
+        raise ValueError("timestamps must be finite")
+    if not 0.0 < train_frac < 1.0 or not 0.0 <= val_frac < 1.0:
+        raise ValueError("train_frac must be in (0,1) and val_frac in [0,1)")
+    if train_frac + val_frac >= 1.0:
+        raise ValueError("train_frac + val_frac must be < 1")
+
+    order = np.argsort(ts, kind="stable")
+    n = order.size
+    n_train = int(round(train_frac * n))
+    n_val = int(round(val_frac * n))
+
+    def _extend(pos: int) -> int:
+        # Move forward while the next row has the same timestamp as the last
+        # row already assigned; never split a tie across sides.
+        while pos < n and ts[order[pos]] == ts[order[pos - 1]]:
+            pos += 1
+        return pos
+
+    cut1 = _extend(max(n_train, 1))
+    cut2 = _extend(max(cut1 + n_val, cut1))
+    train = np.sort(order[:cut1])
+    val = np.sort(order[cut1:cut2])
+    test = np.sort(order[cut2:])
+    return train, val, test
+
+
 def index_split(n: int, train_frac: float = 0.70, val_frac: float = 0.15,
                 seed: int = 0) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Deterministic index split for datasets without patient ids.

@@ -1,0 +1,15 @@
+# CardioTwin direct dependencies.
+# Runtime target: Python 3.9 (see docs/deployment_plan.md). MindSpore 2.9 is
+# pinned to the NumPy 1.26 ABI; do not upgrade NumPy without re-verifying it.
+numpy>=1.26,<1.27
+scipy>=1.13,<1.14
+pandas>=2.2,<3
+scikit-learn>=1.5,<2
+mindspore>=2.9,<2.10
+fastapi>=0.115,<1
+uvicorn>=0.30,<1
+pydantic>=2.9,<3
+pytesseract>=0.3.13,<0.4
+easyocr>=1.7,<2
+PyMuPDF>=1.24,<2
+Pillow>=11,<12

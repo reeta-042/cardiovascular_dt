@@ -26,6 +26,8 @@ Everything in this module is numpy-only (no MindSpore), so it can be reused
 on the edge/cloud without a training framework.
 """
 
+import math
+
 import numpy as np
 
 # =====================================================================
@@ -54,8 +56,36 @@ PLAUSIBLE_SBP = (60.0, 220.0)
 PLAUSIBLE_DBP = (30.0, 140.0)
 
 
+def validate_theta(R, C, HR, SV):
+    """Return (R, C, HR, SV) as floats after checking the physiological box.
+
+    Rejecting invalid theta here (Gate 7) is deliberate: a negative
+    resistance, zero heart rate, or NaN compliance would otherwise turn into
+    a plausible-looking but meaningless pressure. Callers that legitimately
+    need to probe outside the box should do so through an experiment module,
+    not the production solver.
+    """
+    bounds = {"R": R_RANGE, "C": C_RANGE, "HR": HR_RANGE, "SV": SV_RANGE}
+    clean = []
+    for name, value in zip(THETA_NAMES, (R, C, HR, SV)):
+        try:
+            v = float(value)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(
+                f"theta {name} must be numeric, got {value!r}") from exc
+        if not math.isfinite(v):
+            raise ValueError(f"theta {name} must be finite, got {v!r}")
+        lo, hi = bounds[name]
+        if not (lo <= v <= hi):
+            raise ValueError(
+                f"theta {name}={v} outside physiological range [{lo}, {hi}]")
+        clean.append(v)
+    return tuple(clean)
+
+
 def inflow_waveform(R, C, HR, SV):
     """Full time grid, inflow Q(t), and period for one (R, C, HR, SV)."""
+    R, C, HR, SV = validate_theta(R, C, HR, SV)
     period = 60.0 / HR
     dur = EJECTION_FRAC * period
     # Peak flow derived from stroke volume: the area under a half-sine pulse
@@ -108,6 +138,21 @@ def simulate(R, C, HR, SV):
     map_ = (sbp + 2 * dbp) / 3.0
     pp = sbp - dbp
     return np.array([sbp, dbp, map_, pp], dtype=np.float32)
+
+
+PRESSURE_NAMES = ("SBP", "DBP", "MAP", "PP")
+
+
+def pressure_dict(R, C, HR, SV):
+    """Exact solver output as a named dict.
+
+    This is the single pressure bridge for the API and the analysis report.
+    Never route serving through the surrogate: the surrogate exists for
+    training/evaluation only, and two bridges would let the API and the
+    report disagree about the same theta.
+    """
+    values = np.asarray(simulate(R, C, HR, SV), dtype=np.float64).ravel()
+    return {name: float(values[i]) for i, name in enumerate(PRESSURE_NAMES)}
 
 
 def is_plausible(x_bar, sbp_range=PLAUSIBLE_SBP, dbp_range=PLAUSIBLE_DBP):

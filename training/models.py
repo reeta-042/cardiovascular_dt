@@ -149,3 +149,12 @@ __all__ = [
     "THETA_RANGES",
     "_RANGES_T",
 ]
+
+# Prior-aware training provenance:
+#   * train_prior_aware_model.py historically used oracle-plus-noise priors
+#     (training/datasets.make_synthetic_prior) because no paired real EHR +
+#     sensor cohort exists. Those results are a controlled architecture test.
+#   * train_prior_aware_cohort.py now trains the same model on priors produced
+#     by the real compile_ehr_record -> build_ehr_prior path over the synthetic
+#     repeated-visit cohort. Both artifacts are synthetic_only; neither is
+#     clinical validation.

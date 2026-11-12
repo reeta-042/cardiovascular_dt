@@ -1,15 +1,13 @@
 """Authoritative EHR -> theta prior builder.
 
-Precedence rule (build plan section 7 -- do not leave two competing prior
-systems active): the ACTIVE path is
-
     EhrRecord --build_ehr_prior()--> EhrPrior --> twin engine
 
-twin.prior_model.compute_prior() on raw static/rule_derived dicts remains
+ehr.prior_model.compute_prior() on raw static/rule_derived dicts remains
 available as the documented internal fallback for legacy callers, and the
 severity/mean/covariance coefficients live only there (single source of
-truth, calibrated to the train split). This module therefore adds
-policy, not a second mathematical implementation:
+truth, calibrated to the train split). This module therefore adds policy,
+The math is in the EHR layer so this file no longer imports from `twin`;
+ `twin.prior_model` is only a backward-compatible alias.
 
   * blocked when the record is rejected or carries a critical conflict;
   * quality reduced by non-critical conflicts / low OCR confidence;
@@ -17,7 +15,7 @@ policy, not a second mathematical implementation:
     SV prior and is recorded as an assumption;
   * a measured stroke volume narrows the SV prior;
   * stale records get widened covariance (staleness handled by
-    twin.prior_model.age_widened, driven by measurement_timestamp/as_of);
+    ehr.prior_model.age_widened, driven by measurement_timestamp/as_of);
   * the mean is clipped into the twin's physiological box.
 """
 
@@ -34,7 +32,7 @@ from ehr.schemas import (
     EhrPrior,
     EhrRecord,
 )
-from twin.prior_model import compute_prior as _compute_prior
+from ehr.prior_model import compute_prior as _compute_prior
 
 MIN_PRIOR_QUALITY = 0.05
 

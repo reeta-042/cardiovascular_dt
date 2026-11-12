@@ -12,7 +12,7 @@ independently:
   - computes it
   - on either a missing input or a calculation error, records WHY in
     `skipped` rather than silently dropping it or (worse) letting one
-    missing field take out every calculation after it
+    missing field take out every calculation after it ( #this is giving missing modality)
 
 Returns two dicts: (rule_derived, skipped). pipeline.py wires these into
 the final digital twin record alongside static and ml_derived.
@@ -102,26 +102,27 @@ def compute_rule_derived_parameters(static: dict, sex: str, race: str = "white",
 
 
 if __name__ == "__main__":
-    # Case A: complete static dict -- everything should compute
-    complete_static = {
-        "sbp": 148.0, "dbp": 95.0, "age": 58.0, "heart_rate": 82.0,
-        "total_chol": 215.0, "hdl": 42.0, "ldl": 138.0, "glucose": 118.0,
-        "weight_kg": 88.0, "height_cm": 172.0, "creatinine": 1.2,
-    }
-    rd, skipped = compute_rule_derived_parameters(
-        complete_static, sex="M", race="white", smoker=True, diabetes=False
-    )
-    print("=== Case A: complete static dict ===")
-    print("rule_derived:", rd)
-    print("skipped:", skipped)
+    # # Case A: complete static dict -- everything should compute
+    # complete_static = {
+    #     "sbp": 148.0, "dbp": 95.0, "age": 58.0, "heart_rate": 82.0,
+    #     "total_chol": 215.0, "hdl": 42.0, "ldl": 138.0, "glucose": 118.0,
+    #     "weight_kg": 88.0, "height_cm": 172.0, "creatinine": 1.2,
+    # }
+    # rd, skipped = compute_rule_derived_parameters(
+    #     complete_static, sex="M", race="white", smoker=True, diabetes=False
+    # )
+    # print("=== Case A: complete static dict ===")
+    # print("rule_derived:", rd)
+    # print("skipped:", skipped)
 
-    # Case B: same as step 3/4's messy demo -- creatinine held back by
-    # OCR reconciliation (engines disagreed), so eGFR should skip with a
-    # clear reason while everything else still computes normally
-    incomplete_static = {k: v for k, v in complete_static.items() if k != "creatinine"}
-    rd2, skipped2 = compute_rule_derived_parameters(
-        incomplete_static, sex="M", race="white", smoker=True, diabetes=False
-    )
-    print("\n=== Case B: creatinine missing (e.g. OCR conflict) ===")
-    print("rule_derived:", rd2)
-    print("skipped:", skipped2)
+    # # Case B: same as step 3/4's messy demo -- creatinine held back by
+    # # OCR reconciliation (engines disagreed), so eGFR should skip with a
+    # # clear reason while everything else still computes normally
+    # incomplete_static = {k: v for k, v in complete_static.items() if k != "creatinine"}
+    # rd2, skipped2 = compute_rule_derived_parameters(
+    #     incomplete_static, sex="M", race="white", smoker=True, diabetes=False
+    # )
+    # print("\n=== Case B: creatinine missing (e.g. OCR conflict) ===")
+    # print("rule_derived:", rd2)
+    # print("skipped:", skipped2)
+    pass

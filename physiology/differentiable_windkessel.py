@@ -105,14 +105,25 @@ def differentiable_simulate_with_grad(R, C, HR, SV):
 
 
 def finite_difference_grad(R, C, HR, SV, h: float = 1e-3) -> np.ndarray:
-    """Central-difference gradient of the NUMERICAL solver (reference)."""
+    """Finite-difference gradient of the NUMERICAL solver (reference).
+
+    Central differences in the interior, one-sided at the physiological box
+    edges, so the reference never asks the production solver for an
+    out-of-box theta (which it now rejects).
+    """
     theta = np.array([R, C, HR, SV], dtype=np.float64)
+    bounds = (_nw.R_RANGE, _nw.C_RANGE, _nw.HR_RANGE, _nw.SV_RANGE)
     grad = np.zeros(4)
     for i in range(4):
+        lo, hi = bounds[i]
         up, dn = theta.copy(), theta.copy()
-        up[i] += h
-        dn[i] -= h
+        up[i] = min(theta[i] + h, hi)
+        dn[i] = max(theta[i] - h, lo)
+        step = float(up[i] - dn[i])
+        if step <= 0.0:
+            grad[i] = 0.0
+            continue
         f_up = np.asarray(_nw.simulate(*up), dtype=np.float64)
         f_dn = np.asarray(_nw.simulate(*dn), dtype=np.float64)
-        grad[i] = float(np.sum((f_up - f_dn) / (2 * h)))
+        grad[i] = float(np.sum((f_up - f_dn) / step))
     return grad

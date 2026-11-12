@@ -6,16 +6,23 @@ import threading
 import time
 from typing import Any, Dict, List, Optional
 
+from app.audit import AuditLog
 from app.errors import StageError
 from deployment.config import settings
+from twin.engine import TwinEngine
+from twin.event_store import InMemoryEventStore
+from twin.state_schema import Event, State
 
 
 class PatientStore:
-    def __init__(self, max_patients: int = 500):
+    def __init__(self, max_patients: int = 500, audit: Optional[AuditLog] = None):
         self._lock = threading.Lock()
         self._max = max_patients
+        self.audit = audit or AuditLog(None)
         self._records: Dict[str, Dict[str, Any]] = {}
         self._patients: Dict[str, Dict[str, Any]] = {}
+        self._twin_engines: Dict[str, TwinEngine] = {}
+        self._twin_events: Dict[str, InMemoryEventStore] = {}
 
     def _patient(self, patient_id: str) -> Dict[str, Any]:
         if patient_id not in self._patients:
@@ -33,9 +40,55 @@ class PatientStore:
         rid = record["record_id"]
         with self._lock:
             patient = self._patient(pid)
+            self.audit.append(pid, "ehr_record", {"record_id": rid,
+                                                  "record": record})
             patient["records"][rid] = record
             self._records[rid] = record
             patient["updated_at"] = time.time()
+
+    def twin_engine(self, patient_id: str) -> TwinEngine:
+        """Return the patient's event-backed twin engine."""
+        with self._lock:
+            self._patient(patient_id)
+            engine = self._twin_engines.get(patient_id)
+            if engine is None:
+                event_store = self._twin_events.setdefault(
+                    patient_id, InMemoryEventStore())
+                engine = TwinEngine(patient_id, store=event_store)
+                self._twin_engines[patient_id] = engine
+            return engine
+
+    def apply_twin_event(self, event: Event) -> State:
+        """Apply and retain one typed event for a patient."""
+        engine = self.twin_engine(event.patient_id)
+        try:
+            state = engine.apply(event)
+        except ValueError as exc:
+            raise StageError("twin", "event_rejected", str(exc), 422) from exc
+        with self._lock:
+            patient = self._patient(event.patient_id)
+            patient["twin_state"] = state.to_dict()
+            patient["updated_at"] = time.time()
+        return state
+
+    def get_twin_state(self, patient_id: str) -> Optional[Dict[str, Any]]:
+        """Return the latest serialized state for a patient."""
+        with self._lock:
+            return self._patients.get(patient_id, {}).get("twin_state")
+
+    def get_twin_events(self, patient_id: str) -> List[Event]:
+        """Return the ordered event history for a patient."""
+        with self._lock:
+            event_store = self._twin_events.get(patient_id)
+            return event_store.all(patient_id) if event_store else []
+
+    def replay_twin_state(self, patient_id: str) -> Optional[State]:
+        """Replay the patient's event history into a fresh deterministic twin."""
+        events = self.get_twin_events(patient_id)
+        if not events:
+            return None
+        engine = TwinEngine(patient_id)
+        return engine.replay(events)
 
     def get_record(self, record_id: str) -> Optional[Dict[str, Any]]:
         with self._lock:
@@ -45,6 +98,8 @@ class PatientStore:
                   prior: Dict[str, Any]) -> None:
         with self._lock:
             patient = self._patient(patient_id)
+            self.audit.append(patient_id, "ehr_prior",
+                              {"record_id": record_id, "prior": prior})
             patient["priors"][record_id] = prior
             patient["updated_at"] = time.time()
 
@@ -61,6 +116,8 @@ class PatientStore:
     def put_observation(self, patient_id: str, obs: Dict[str, Any]) -> None:
         with self._lock:
             patient = self._patient(patient_id)
+            self.audit.append(patient_id, "sensor_observation",
+                              {"observation": obs})
             patient["observations"].append(obs)
             patient["observations"] = patient["observations"][-50:]
             patient["updated_at"] = time.time()
@@ -73,6 +130,7 @@ class PatientStore:
     def put_fusion(self, patient_id: str, fusion: Dict[str, Any]) -> None:
         with self._lock:
             patient = self._patient(patient_id)
+            self.audit.append(patient_id, "fusion_result", {"fusion": fusion})
             patient["last_fusion"] = fusion
             patient["updated_at"] = time.time()
 
@@ -83,6 +141,7 @@ class PatientStore:
     def put_report(self, patient_id: str, report: Dict[str, Any]) -> None:
         with self._lock:
             patient = self._patient(patient_id)
+            self.audit.append(patient_id, "analysis_report", {"report": report})
             patient["last_report"] = report
             patient["updated_at"] = time.time()
 
@@ -95,7 +154,10 @@ class PatientStore:
             return {
                 "patients": sorted(self._patients),
                 "records": len(self._records),
+                "twin_patients": len(self._twin_engines),
+                "audit": ("enabled" if self.audit.enabled else "disabled"),
             }
 
 
-store = PatientStore(max_patients=settings.max_store_patients)
+store = PatientStore(max_patients=settings.max_store_patients,
+                     audit=AuditLog(settings.audit_dir))

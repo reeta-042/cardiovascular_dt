@@ -7,9 +7,7 @@ import matplotlib.pyplot as plt
 from sklearn.model_selection import GroupShuffleSplit
 from sklearn.metrics import roc_auc_score, classification_report
 
-# lightgbm is the recommended model; falls back to sklearn's
-# HistGradientBoostingClassifier if unavailable, so this still runs
-# end to end.
+
 try:
     import lightgbm as lgb
     HAS_LGB = True
@@ -167,33 +165,34 @@ def train(dataset: pd.DataFrame):
 
 if __name__ == "__main__":
     # Replace with actual longitudinal OCR-derived data
-    np.random.seed(42)
-    rows = []
-    for pid in range(1, 201):
-        base_sbp = np.random.normal(125, 10)
-        trend = np.random.choice([0, 0.5, 1.5, -0.5], p=[0.4, 0.3, 0.2, 0.1])
-        n_visits = np.random.randint(4, 7)
-        for v in range(n_visits):
-            rows.append({
-                "patient_id": pid,
-                "visit_date": pd.Timestamp("2023-01-01") + pd.Timedelta(days=90 * v),
-                "sbp": base_sbp + trend * v + np.random.normal(0, 4),
-                "dbp": 80 + trend * v * 0.6 + np.random.normal(0, 3),
-                "heart_rate": np.random.normal(75, 8),
-                "total_chol": np.random.normal(195, 25),
-                "hdl": np.random.normal(48, 10),
-                "ldl": np.random.normal(120, 20),
-                "glucose": np.random.normal(95, 15),
-                "creatinine": np.random.normal(0.9, 0.2),
-                "bmi": np.random.normal(27, 4),
-                "age": np.random.randint(35, 75),
-                "sex": np.random.choice(["M", "F"]),
-                "smoker": np.random.choice([0, 1], p=[0.75, 0.25]),
-                "diabetes": np.random.choice([0, 1], p=[0.85, 0.15]),
-            })
-    demo_long = pd.DataFrame(rows)
+    # np.random.seed(42)
+    # rows = []
+    # for pid in range(1, 201):
+    #     base_sbp = np.random.normal(125, 10)
+    #     trend = np.random.choice([0, 0.5, 1.5, -0.5], p=[0.4, 0.3, 0.2, 0.1])
+    #     n_visits = np.random.randint(4, 7)
+    #     for v in range(n_visits):
+    #         rows.append({
+    #             "patient_id": pid,
+    #             "visit_date": pd.Timestamp("2023-01-01") + pd.Timedelta(days=90 * v),
+    #             "sbp": base_sbp + trend * v + np.random.normal(0, 4),
+    #             "dbp": 80 + trend * v * 0.6 + np.random.normal(0, 3),
+    #             "heart_rate": np.random.normal(75, 8),
+    #             "total_chol": np.random.normal(195, 25),
+    #             "hdl": np.random.normal(48, 10),
+    #             "ldl": np.random.normal(120, 20),
+    #             "glucose": np.random.normal(95, 15),
+    #             "creatinine": np.random.normal(0.9, 0.2),
+    #             "bmi": np.random.normal(27, 4),
+    #             "age": np.random.randint(35, 75),
+    #             "sex": np.random.choice(["M", "F"]),
+    #             "smoker": np.random.choice([0, 1], p=[0.75, 0.25]),
+    #             "diabetes": np.random.choice([0, 1], p=[0.85, 0.15]),
+    #         })
+    # demo_long = pd.DataFrame(rows)
 
-    dataset = prepare_dataset(demo_long, observation_visits=3)
-    print(f"Dataset built: {len(dataset)} patients, "
-          f"{dataset['progressed'].mean():.1%} progressed")
-    train(dataset)
+    # dataset = prepare_dataset(demo_long, observation_visits=3)
+    # print(f"Dataset built: {len(dataset)} patients, "
+    #       f"{dataset['progressed'].mean():.1%} progressed")
+    # train(dataset)
+    pass

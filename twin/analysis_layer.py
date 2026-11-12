@@ -82,7 +82,11 @@ DEFINITION_FIELDS = frozenset({
     "bmi", "map", "pulse_pressure", "bp_category",
 })
 RISK_EQUATION_FIELDS = frozenset({
-    "egfr", "ascvd_10yr_risk_pct", "cha2ds2_vasc_score",
+    "egfr", "ascvd_10yr_risk_pct",
+})
+
+OUT_OF_SCOPE_FIELDS = frozenset({
+    "cha2ds2_vasc_score", "cha2ds2_vasc_label", "cha2ds2_vasc_detail",
 })
 
 
@@ -167,7 +171,11 @@ def build_report(state: State,
     clinical: Dict[str, Any]
     if rule_derived:
         clinical = {}
+        skipped_out_of_scope = False
         for key in sorted(rule_derived):
+            if key in OUT_OF_SCOPE_FIELDS:
+                skipped_out_of_scope = True
+                continue
             value = rule_derived[key]
             if key in RISK_EQUATION_FIELDS:
                 clinical[key] = _field(
@@ -192,6 +200,10 @@ def build_report(state: State,
                         "caveat": "carried through from the source document; "
                                   "no validation performed here"}})
         clinical["available"] = True
+        if skipped_out_of_scope:
+            clinical["out_of_scope_note"] = (
+                "stroke-specific scores are outside this build's scope and "
+                "were not reported")
     else:
         clinical = {"available": False,
                     "note": "no EHR record on file for this patient"}

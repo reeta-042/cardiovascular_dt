@@ -3,9 +3,6 @@
 Compiles one visit into a versioned EhrRecord: OCR (dual engine, single
 engine, or none for structured uploads) -> extraction -> reconciliation ->
 validation -> rule-derived values -> quality -> review status.
-
-This endpoint/stage NEVER produces a CardioTwin prediction; it stops at the
-compiled record. Downstream stages: ehr.prior_builder, then fusion.
 """
 
 from __future__ import annotations
@@ -72,6 +69,7 @@ def _ocr_pair(tesseract: Optional[OcrResult],
     if t_fields and e_fields:
         return reconcile_candidates(t_fields, e_fields)
     if (t_fields or e_fields) and ocr_mode == "dual_engine":
+
         # one engine returned nothing usable on a document we asked both to read
         engine = "tesseract" if t_fields else "easyocr"
         note = ("only one OCR engine produced usable output; no cross-engine "
@@ -256,3 +254,4 @@ def _mean_engine_conf(reconciled: ReconcileResult) -> float:
         per_engine.setdefault(engine, []).append(float(cand.confidence))
     confs = [sum(v) / len(v) for v in per_engine.values() if v]
     return sum(confs) / len(confs) if confs else 0.0
+

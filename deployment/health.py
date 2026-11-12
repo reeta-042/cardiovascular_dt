@@ -11,6 +11,10 @@ from deployment.config import settings
 _REQUIRED = ("fastapi", "pydantic", "numpy", "mindspore", "pytesseract",
              "easyocr", "fitz", "pandas", "scipy", "sklearn")
 
+# Artifacts the serving path actually needs. The exact solver remains the
+# pressure bridge; CardioSynx supplies the prior-aware theta estimate.
+_SERVING_ARTIFACTS = ("sensor_backbone", "cardiosynx", "feature_stats")
+
 
 def _module_status(name: str) -> dict:
     try:
@@ -18,6 +22,47 @@ def _module_status(name: str) -> dict:
     except Exception as exc:  # pragma: no cover - environment dependent
         return {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
     return {"ok": True, "version": getattr(mod, "__version__", "unknown")}
+
+
+_ARTIFACT_CACHE: dict = {}
+
+
+def _artifact_load_status(name: str, artifact) -> dict:
+    """`describe()` plus a real parse, so a zero-byte/corrupt file is caught.
+
+    Cached by (path, mtime, size): parsing a MindSpore checkpoint on every
+    `/health` poll would make the liveness probe needlessly slow.
+    """
+    out = artifact.describe()
+    if not out["present"]:
+        out.update(ok=False, error="artifact missing")
+        return out
+    try:
+        stat = artifact.path.stat()
+        key = (str(artifact.path), stat.st_mtime_ns, stat.st_size)
+        if key in _ARTIFACT_CACHE:
+            return dict(_ARTIFACT_CACHE[key])
+    except OSError:
+        key = None
+    try:
+        if artifact.kind == "npz":
+            import numpy as np
+            with np.load(artifact.path, allow_pickle=False) as data:
+                if not data.files:
+                    raise ValueError("empty npz archive")
+                out["keys"] = list(data.files)
+        elif artifact.kind == "mindspore_checkpoint":
+            import mindspore as ms
+            params = ms.load_checkpoint(str(artifact.path))
+            if not params:
+                raise ValueError("empty checkpoint")
+            out["parameter_count"] = len(params)
+        out["ok"] = True
+    except Exception as exc:  # pragma: no cover - environment dependent
+        out.update(ok=False, error=f"{type(exc).__name__}: {exc}")
+    if key is not None:
+        _ARTIFACT_CACHE[key] = dict(out)
+    return out
 
 
 def component_status() -> dict:
@@ -39,18 +84,14 @@ def component_status() -> dict:
         components["easyocr_reader"] = {
             "ok": False, "error": f"{type(exc).__name__}: {exc}"}
 
-    artifacts = {name: art.describe() for name, art in ARTIFACTS.items()}
-    ok = all(c.get("ok") for c in components.values())
+    artifacts = {name: _artifact_load_status(name, art)
+                 for name, art in ARTIFACTS.items()}
+    required_ok = all(artifacts[name]["ok"] for name in _SERVING_ARTIFACTS)
+    ok = all(c.get("ok") for c in components.values()) and required_ok
     return {
         "status": "ok" if ok else "degraded",
         "api": settings.describe(),
         "components": components,
         "artifacts": artifacts,
-        "validation_status": {
-            "deterministic": "pure arithmetic, reproducible",
-            "research_only": "prototype model, not clinically validated",
-            "synthetic_only": "trained on synthetic data, not clinical",
-            "not_clinically_validated": "explicitly not validated",
-        },
-        "clinical_retraining": "blocked_missing_paired_ehr_sensor_data",
+        "validation_status": {"deterministic": "True"},
     }

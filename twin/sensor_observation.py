@@ -36,7 +36,11 @@ from typing import Any, Dict, Optional, Sequence, Tuple
 
 import numpy as np
 
-from sensor.feature_extraction import FEATURE_NAMES, extract_features_one
+from sensor.feature_extraction import (
+    FEATURE_NAMES,
+    extract_features_one,
+    extract_features_with_quality,
+)
 from twin.state_schema import MIN_WINDOW_SECONDS
 from twin.uncertainty import THETA_BOUNDS, ensure_psd, weak_signal_scale
 
@@ -46,6 +50,7 @@ N_FEATURES = len(FEATURE_NAMES)
 
 _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CHECKPOINT_PATH = os.path.join(_ROOT, "backbone_features_best.ckpt")
+CARDIOSYNX_CHECKPOINT_PATH = os.path.join(_ROOT, "cardiosynx.ckpt")
 FEATURE_STATS_PATH = os.path.join(_ROOT, "deploy_feature_stats.npz")
 VAL_FEATURES_PATH = os.path.join(
     _ROOT, "cardiotwin_population_data", "val_features.npz")
@@ -201,18 +206,93 @@ def features_to_theta(features: Sequence[float]) -> np.ndarray:
     return theta[0] if single else theta
 
 
+def _cardiosynx_backbone():
+    """Load the paired ECG/PPG + EHR prior model lazily."""
+    if "cardiosynx" in _CACHE:
+        return _CACHE["cardiosynx"]
+    import mindspore as ms
+    from training.models import PriorAwareFeatureBackbone
+
+    ms.set_context(mode=ms.PYNATIVE_MODE)
+    backbone = PriorAwareFeatureBackbone(dropout=0.0)
+    ms.load_checkpoint(CARDIOSYNX_CHECKPOINT_PATH, backbone)
+    backbone.set_train(False)
+    _CACHE["cardiosynx"] = backbone
+    return backbone
+
+
+def features_and_prior_to_theta(
+        features: Sequence[float], prior_mean: Sequence[float],
+        prior_cov: Sequence[Sequence[float]],
+        prior_quality: float) -> np.ndarray:
+    """Predict theta with the paired CardioSynx model.
+
+    The model consumes normalized sensor features plus the EHR prior mean,
+    marginal standard deviations, and quality. Its covariance is supplied by
+    the Bayesian fusion layer because this checkpoint predicts a point theta.
+    """
+    x = np.asarray(features, dtype=np.float64).reshape(1, -1)
+    mean = np.asarray(prior_mean, dtype=np.float64).reshape(-1)
+    cov = np.asarray(prior_cov, dtype=np.float64)
+    if x.shape != (1, N_FEATURES):
+        raise ObservationError(
+            f"expected ({N_FEATURES},) features, got shape {x.shape}")
+    if mean.shape != (4,) or cov.shape != (4, 4):
+        raise ObservationError("prior must contain mean (4,) and covariance (4, 4)")
+    if not (np.all(np.isfinite(x)) and np.all(np.isfinite(mean)) and
+            np.all(np.isfinite(cov)) and math.isfinite(float(prior_quality))):
+        raise ObservationError("features or prior contain NaN/Inf")
+
+    feature_mean, feature_std = _feature_stats()
+    feature_norm = (x - feature_mean) / feature_std
+    mean_unit = (mean - THETA_BOUNDS[:, 0]) / _SPANS
+    sigma_unit = np.sqrt(np.maximum(np.diag(cov), 0.0)) / _SPANS
+    prior_quality = float(np.clip(prior_quality, 0.0, 1.0))
+    model_input = np.concatenate(
+        [feature_norm, mean_unit.reshape(1, 4),
+         sigma_unit.reshape(1, 4),
+         np.array([[prior_quality]], dtype=np.float64)],
+        axis=1,
+    )
+
+    import mindspore as ms
+    from mindspore import Tensor
+
+    theta = np.asarray(
+        _cardiosynx_backbone()(Tensor(model_input.astype(np.float32),
+                                      ms.float32)).asnumpy(),
+        dtype=np.float64,
+    )
+    if theta.shape != (1, 4) or not np.all(np.isfinite(theta)):
+        raise ObservationError(f"CardioSynx returned a bad theta: {theta!r}")
+    return np.clip(theta[0], THETA_BOUNDS[:, 0], THETA_BOUNDS[:, 1])
+
+
 def observe(ecg: np.ndarray, ppg: np.ndarray, fs: float = DEFAULT_FS,
             return_quality: bool = False
             ) -> Tuple[np.ndarray, np.ndarray]:
     """One sensor window -> (theta_obs, observation_covariance).
 
-    `return_quality=True` additionally returns the window's PTT strength in
-    [0, 1], which callers record on the event for audit. Same code path
+    `return_quality=True` additionally returns the window's bounded quality
+    in [0, 1], which callers record on the event for audit. Same code path
     either way -- there is no second implementation to drift.
+
+    Quality is the saturating PTT-SNR map combined with beat coverage and
+    rhythm regularity (see sensor.feature_extraction), not the raw unbounded
+    strength clipped at 1. Use `observe_details` for the fallback flags.
 
     Raises ObservationError when the window cannot be trusted; callers
     (twin/engine.py) record that as low window quality and skip the update.
     """
+    theta, cov, info = observe_details(ecg, ppg, fs=fs)
+    if return_quality:
+        return theta, cov, float(info["quality"])
+    return theta, cov
+
+
+def observe_details(ecg: np.ndarray, ppg: np.ndarray, fs: float = DEFAULT_FS
+                    ) -> Tuple[np.ndarray, np.ndarray, Dict[str, Any]]:
+    """Observe plus full quality provenance (bounded quality + flags)."""
     ecg = np.asarray(ecg, dtype=np.float64).ravel()
     ppg = np.asarray(ppg, dtype=np.float64).ravel()
     if ecg.size != ppg.size:
@@ -228,12 +308,10 @@ def observe(ecg: np.ndarray, ppg: np.ndarray, fs: float = DEFAULT_FS,
         raise ObservationError("ecg/ppg contain NaN/Inf")
 
     try:
-        features = extract_features_one(ecg, ppg, fs=float(fs))
+        features, info = extract_features_with_quality(ecg, ppg, fs=float(fs))
     except Exception as exc:  # feature extraction is best-effort
         raise ObservationError(f"feature extraction failed: {exc}") from exc
 
     theta = features_to_theta(features)
-    cov = observation_covariance(float(features[PTT_STRENGTH_INDEX]))
-    if return_quality:
-        return theta, cov, float(np.clip(features[PTT_STRENGTH_INDEX], 0.0, 1.0))
-    return theta, cov
+    cov = observation_covariance(float(info["quality"]))
+    return theta, cov, info

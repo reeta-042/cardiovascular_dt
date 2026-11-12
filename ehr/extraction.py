@@ -1,8 +1,7 @@
 """Regex field extraction from OCR text.
 
-Bridges raw OCR text (Tesseract or EasyOCR) to typed field candidates. This
-is deliberately a small, auditable, unit-aware regex layer over a known
-field set, not a general NLP solution. Reconciliation between engines lives
+Bridges raw OCR text (Tesseract or EasyOCR) to typed field candidates.
+Reconciliation between engines lives
 in ehr/ocr/reconciliation.py; plausibility ranges and agreement tolerances
 live in ehr/validation.py.
 
@@ -157,16 +156,17 @@ def reconcile_dual_ocr(tesseract_text: str, tesseract_conf: float,
 
 
 if __name__ == "__main__":
-    sample = """
-    Patient Report
-    Age: 58
-    Sex: Male
-    BP: 148/94 mmHg
-    Heart Rate: 82 bpm
-    Total Cholesterol: 215
-    Creatinine: 1.2
-    Weight: 88 kg
-    Height: 172 cm
-    """
-    record = extract_fields_from_text(sample, "demo", 0.9)
-    print("Flat dict:", record.to_flat_dict())
+    # sample = """
+    # Patient Report
+    # Age: 58
+    # Sex: Male
+    # BP: 148/94 mmHg
+    # Heart Rate: 82 bpm
+    # Total Cholesterol: 215
+    # Creatinine: 1.2
+    # Weight: 88 kg
+    # Height: 172 cm
+    # """
+    # record = extract_fields_from_text(sample, "demo", 0.9)
+    # print("Flat dict:", record.to_flat_dict())
+    pass

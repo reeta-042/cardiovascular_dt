@@ -3,6 +3,20 @@ from scipy.signal import find_peaks
 
 FS = 125
 
+# ---------------------------------------------------------------------------
+# Window-quality calibration.
+#
+# The raw upstroke SNR (`max(dP/dt) / std(dP/dt)`) is unbounded: real windows
+# in this repository range from ~1 to >10^4. Feeding it straight into the
+# filter made every window look "perfect" after clipping. These constants map
+# it through a saturating curve and combine it with beat coverage and rhythm
+# regularity so weak/irregular windows are trusted less. They are documented
+# calibration constants, not clinical thresholds.
+# ---------------------------------------------------------------------------
+PTT_SNR_HALF_SATURATION = 5.0   # raw SNR that maps to quality 0.5
+RR_CV_IRREGULAR = 0.20          # RR coefficient of variation flagged irregular
+MIN_VALID_BEATS = 3             # below this, HR is a documented fallback
+
 
 def detect_r_peaks(ecg, fs=FS, max_bpm=180):
     """Robust R-peak detection for real ECG (MIMIC-BP verified).
@@ -91,17 +105,30 @@ def _dominant_period_samples(ecg, fs=FS, max_bpm=180):
     return int(np.median(rr) * fs) if len(rr) >= 2 else int(fs * 60.0 / 60.0)
 
 
-def estimate_ptt(r_peak_idx, ppg, fs=FS, max_lag=0.6):
-    """Pulse transit time = ECG R-peak to PPG upstroke, per-beat robust median.
+def bounded_ptt_quality(raw_strength, coverage: float = 1.0):
+    """Map an unbounded upstroke SNR to a quality in [0, 1].
+
+    `q = snr / (snr + PTT_SNR_HALF_SATURATION)` is monotone, bounded, and
+    zero at zero, then scaled by the fraction of beats that produced a valid
+    upstroke. Accepts a scalar or an array (the Level-1 evaluation passes a
+    whole column). Returns a float for scalar input.
+    """
+    snr = np.maximum(np.asarray(raw_strength, dtype=np.float64), 0.0)
+    q = snr / (snr + PTT_SNR_HALF_SATURATION)
+    out = np.clip(q * float(np.clip(coverage, 0.0, 1.0)), 0.0, 1.0)
+    return float(out) if np.ndim(out) == 0 else out
+
+
+def estimate_ptt_detailed(r_peak_idx, ppg, fs=FS, max_lag=0.6):
+    """Per-beat PTT plus the coverage/strength evidence behind it.
 
     For each R-peak, find the PPG's steepest upstroke within `max_lag`
-    seconds after the beat (the systolic front of the arriving pulse),
-    then take the robust median across beats.  This is the classic
-    heart-to-peripheral PTT proxy used by cuffless BP/PWV devices: stiffer
-    arteries (lower C) -> faster wave -> shorter PTT.
+    seconds after the beat (the systolic front of the arriving pulse), then
+    take the robust median across beats. Stiffer arteries (lower C) -> faster
+    wave -> shorter PTT.
 
-    Returns (ptt_seconds, strength) where strength is a confidence proxy:
-    the normalized amplitude of the detected upstroke (0 = nothing found).
+    Returns a dict with ptt (s), raw_strength (unbounded upstroke SNR),
+    valid_beats, total_beats and coverage.
     """
     n = len(ppg)
     delays, strengths = [], []
@@ -116,27 +143,61 @@ def estimate_ptt(r_peak_idx, ppg, fs=FS, max_lag=0.6):
         if up > 0:
             delays.append((k + 1) / fs)
             strengths.append(float(up / (np.std(dseg) + 1e-8)))
+    total = len(r_peak_idx)
     if not delays:
-        return 0.15, 0.0
-    ptt = float(np.median(delays))
-    strength = float(np.mean(strengths))
-    return ptt, strength
+        return {"ptt": 0.15, "raw_strength": 0.0, "valid_beats": 0,
+                "total_beats": total, "coverage": 0.0}
+    return {
+        "ptt": float(np.median(delays)),
+        "raw_strength": float(np.mean(strengths)),
+        "valid_beats": len(delays),
+        "total_beats": total,
+        "coverage": float(len(delays) / total) if total else 0.0,
+    }
 
 
-def extract_features_one(ecg, ppg, fs=FS):
-    """Cheap, robust, physiology-motivated features from one 30s segment.
+def estimate_ptt(r_peak_idx, ppg, fs=FS, max_lag=0.6):
+    """Backward-compatible (ptt_seconds, raw_strength) wrapper."""
+    info = estimate_ptt_detailed(r_peak_idx, ppg, fs=fs, max_lag=max_lag)
+    return info["ptt"], info["raw_strength"]
 
-    Kept numpy-only so it scales to tens of thousands of segments.
+
+def extract_features_with_quality(ecg, ppg, fs=FS):
+    """Features for one 30 s segment plus explicit quality/provenance.
+
+    The 12-value feature vector is unchanged (checkpoint compatibility), but
+    the returned `quality` dict carries a bounded quality in [0, 1] and the
+    fallback flags the serving layer needs. A fallback is recorded as a
+    provenance flag, never silently presented as a measurement.
+
+    Returns (features, quality) where quality contains:
+      ptt_raw_strength, ptt_quality, hr_fallback, ptt_fallback,
+      rhythm_irregular, rr_cv, valid_beats, total_beats, quality.
     """
     r_peaks = detect_r_peaks(ecg, fs)
-    if len(r_peaks) >= 3:
+    hr_fallback = len(r_peaks) < MIN_VALID_BEATS
+    if not hr_fallback:
         rr = np.diff(r_peaks) / fs
         hr = 60.0 / np.median(rr)
         sdn = float(rr.std())
+        rr_cv = float(rr.std() / (rr.mean() + 1e-8))
     else:
-        hr, sdn = 75.0, 0.0
+        hr, sdn, rr_cv = 75.0, 0.0, 0.0
 
-    ptt, ptt_strength = estimate_ptt(r_peaks, ppg, fs)
+    ptt_info = estimate_ptt_detailed(r_peaks, ppg, fs)
+    ptt = ptt_info["ptt"]
+    ptt_strength = ptt_info["raw_strength"]
+    ptt_fallback = ptt_info["valid_beats"] == 0
+    ptt_quality = bounded_ptt_quality(ptt_strength, ptt_info["coverage"])
+    rhythm_irregular = bool(rr_cv > RR_CV_IRREGULAR)
+
+    quality = ptt_quality
+    if hr_fallback:
+        quality *= 0.3
+    if ptt_fallback:
+        quality = 0.0
+    if rhythm_irregular:
+        quality *= 0.5
 
     p = ppg - np.mean(ppg)          # baseline-removed PPG
     dp = np.diff(p)                 # slope proxy (dP/dt)
@@ -156,9 +217,32 @@ def extract_features_one(ecg, ppg, fs=FS):
     ecg_amp = float(ecg.std())
     ecg_max_qrs = float(ecg.max() - ecg.min()) if len(ecg) else 0.0
 
-    return np.array([hr, sdn, ptt * 1000.0, ptt_strength, float(p.std()),
-                     duty, max_slope, skew, kurt, deriv_cross,
-                     ecg_amp, ecg_max_qrs], dtype=np.float32)
+    features = np.array([hr, sdn, ptt * 1000.0, ptt_strength, float(p.std()),
+                         duty, max_slope, skew, kurt, deriv_cross,
+                         ecg_amp, ecg_max_qrs], dtype=np.float32)
+    info = {
+        "ptt_raw_strength": float(ptt_strength),
+        "ptt_quality": float(ptt_quality),
+        "hr_fallback": bool(hr_fallback),
+        "ptt_fallback": bool(ptt_fallback),
+        "rhythm_irregular": bool(rhythm_irregular),
+        "rr_cv": float(rr_cv),
+        "valid_beats": int(ptt_info["valid_beats"]),
+        "total_beats": int(ptt_info["total_beats"]),
+        "quality": float(np.clip(quality, 0.0, 1.0)),
+    }
+    return features, info
+
+
+def extract_features_one(ecg, ppg, fs=FS):
+    """Cheap, robust, physiology-motivated features from one 30s segment.
+
+    Kept numpy-only so it scales to tens of thousands of segments. Call
+    `extract_features_with_quality` when the serving path needs the quality
+    and fallback provenance.
+    """
+    features, _ = extract_features_with_quality(ecg, ppg, fs)
+    return features
 
 
 FEATURE_NAMES = ["HR_bpm", "SDNN", "PTT_ms", "PTT_strength", "PPG_std",

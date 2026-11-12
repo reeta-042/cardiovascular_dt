@@ -108,11 +108,12 @@ class EhrRecord:
     patient_id: str
     record_id: str
     measurement_timestamp: float
-    source: str
+    source: str # Where is source gotten from
     static: Dict[str, Any] = field(default_factory=dict)
     fields: Dict[str, FieldCandidate] = field(default_factory=dict)
     ehr_derived: Dict[str, Any] = field(default_factory=dict)
     quality: Optional[EhrQuality] = None
+    # A safe default only: the pipeline's assess_status() is authoritative.
     status: str = STATUS_NEEDS_REVIEW
     schema_version: str = SCHEMA_VERSION
     provenance: Dict[str, Any] = field(default_factory=dict)
@@ -131,6 +132,77 @@ class EhrRecord:
             "provenance": dict(self.provenance),
         }
 
+    @classmethod
+    def from_dict(cls, data: Dict[str, Any]) -> "EhrRecord":
+        """Validate a compiled record supplied by a client.
+
+        Closes the raw-record bypass: a client cannot hand the prior builder
+        an arbitrary dict with `status: "validated"`. The status is always
+        recomputed from the supplied evidence, and a mismatched schema or
+        missing identity fields is rejected outright.
+        """
+        if not isinstance(data, dict):
+            raise ValueError("EHR record must be a JSON object")
+        required = ("patient_id", "record_id", "measurement_timestamp", "static")
+        absent = [k for k in required if data.get(k) in (None, "")]
+        if absent:
+            raise ValueError(
+                f"EHR record missing required fields: {', '.join(absent)}")
+        version = data.get("schema_version", SCHEMA_VERSION)
+        if version != SCHEMA_VERSION:
+            raise ValueError(
+                f"unsupported EHR schema_version {version!r}; "
+                f"expected {SCHEMA_VERSION!r}")
+        static = data.get("static")
+        if not isinstance(static, dict):
+            raise ValueError("EHR record 'static' must be an object")
+        ehr_derived = data.get("ehr_derived") or {}
+        if not isinstance(ehr_derived, dict):
+            raise ValueError("EHR record 'ehr_derived' must be an object")
+        raw_quality = data.get("quality") or {}
+        if not isinstance(raw_quality, dict):
+            raise ValueError("EHR record 'quality' must be an object")
+        conflicts = list(raw_quality.get("field_conflicts") or [])
+        missing_fields = list(raw_quality.get("missing_fields") or [])
+        try:
+            quality_value = float(raw_quality.get("record_quality") or 0.0)
+            timestamp = float(data["measurement_timestamp"])
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"invalid numeric field in EHR record: {exc}") from exc
+        ocr_mode = str(raw_quality.get("ocr_mode") or "dual_engine")
+
+        from ehr.quality import assess_status
+        recomputed = assess_status(static, conflicts, missing_fields,
+                                   quality_value, ocr_mode=ocr_mode)
+        provenance = dict(data.get("provenance") or {})
+        claimed = data.get("status")
+        if claimed is not None and claimed not in VALID_STATUSES:
+            raise ValueError(f"invalid EHR record status {claimed!r}")
+        if claimed is not None and claimed != recomputed:
+            provenance["status_recomputed_on_intake"] = {
+                "claimed": claimed, "recomputed": recomputed}
+
+        return cls(
+            patient_id=str(data["patient_id"]),
+            record_id=str(data["record_id"]),
+            measurement_timestamp=timestamp,
+            source=str(data.get("source") or "client_supplied"),
+            static=dict(static),
+            ehr_derived=dict(ehr_derived),
+            quality=EhrQuality(
+                record_quality=quality_value,
+                field_conflicts=conflicts,
+                low_confidence_fields=list(
+                    raw_quality.get("low_confidence_fields") or []),
+                missing_fields=missing_fields,
+                assumptions=list(raw_quality.get("assumptions") or []),
+                ocr_mode=ocr_mode,
+            ),
+            status=recomputed,
+            schema_version=SCHEMA_VERSION,
+            provenance=provenance,
+        )
+
 
 @dataclass
 class EhrPrior:
@@ -143,8 +215,8 @@ class EhrPrior:
     version: str = PRIOR_VERSION
     timestamp: float = 0.0
     record_id: Optional[str] = None
-    inputs_used: List[str] = field(default_factory=list)
-    assumptions: List[str] = field(default_factory=list)
+    inputs_used: List[str] = field(default_factory=list) # where will it's values be gotten from
+    assumptions: List[str] = field(default_factory=list) # same comment as above 
     validation_status: str = "research_only"
 
     def to_dict(self) -> Dict[str, Any]:

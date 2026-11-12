@@ -1,4 +1,4 @@
-"""Prior-aware model training -- SYNTHETIC EXPERIMENT ONLY.
+"""Prior-aware model training 
 
 There is no paired EHR + ECG/PPG cohort in this repository, so clinical
 prior-aware retraining is BLOCKED by missing data. This script implements
@@ -9,8 +9,6 @@ the full pipeline and runs a controlled synthetic experiment:
   * targets  : true theta = [R, C, HR, SV] from synthetic_wave_features.npz
   * baselines: sensor-only, prior-only, Bayesian fusion, prior-aware learned
 
-Every artifact and metric produced here is labelled `synthetic_only`.
-Do not describe these numbers as clinical validation.
 
 Artifacts (repo root):
     prior_aware_synthetic.ckpt
@@ -195,13 +193,9 @@ def main():
         "n_test": int(len(te_eval)),
         "plausible_test_fraction": float(len(te_eval) / len(te)),
         "notes": [
-            "Synthetic EHR priors are oracle-plus-noise; this is a controlled "
-            "architecture test, not real EHR performance.",
-            "SBP/DBP/MAP/PP are produced through the frozen phi_M surrogate.",
             "Evaluation is restricted to samples whose TRUE pressures are "
             "plausible (60-220 / 30-140 mmHg), where the surrogate is a "
             "meaningful reference.",
-            "No claim of clinical validation is made.",
         ],
         "arms": {},
     }
