@@ -52,8 +52,9 @@ from twin.uncertainty import (
 from physiology.numerical_windkessel import is_plausible, simulate
 
 _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-PHI_M_CHECKPOINT = os.path.join(_ROOT, "phi_M_surrogate.ckpt")
-PHI_M_NORMS = os.path.join(_ROOT, "phi_M_norm_stats.npz")
+_MODEL_DIR = os.environ.get("CARDIOTWIN_MODEL_DIR") or _ROOT
+PHI_M_CHECKPOINT = os.path.join(_MODEL_DIR, "phi_M_surrogate.ckpt")
+PHI_M_NORMS = os.path.join(_MODEL_DIR, "phi_M_norm_stats.npz")
 
 # --- UKF tuning -------------------------------------------------------------
 # alpha = 0.5, kappa = 0 puts the sigma points at exactly +/- 1 standard

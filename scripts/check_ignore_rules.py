@@ -1,0 +1,97 @@
+#!/usr/bin/env python3
+"""Verify that ignore rules protect secrets/data and do not hide source.
+
+Used by the repository gate (see docs/deployment_plan.md). Exits non-zero when
+an expectation fails so CI can block the change.
+"""
+
+from __future__ import annotations
+
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+
+# Active source, tests, migrations, docs, and deployment files must stay
+# commit-able. These paths are checked as if they were newly added.
+SOURCE_PATHS = (
+    "app/main.py",
+    "app/routers/auth.py",
+    "app/security/tokens.py",
+    "agents/agent_one.py",
+    "sensor/binary_packet.py",
+    "tests/api/test_api.py",
+    "tests/sensor/test_binary_packet.py",
+    "migrations/versions/0002_identity.py",
+    "docs/api.md",
+    "docs/data_contracts.md",
+    "deployment/config.py",
+    "scripts/check_ignore_rules.py",
+    "Dockerfile",
+    "docker-compose.yml",
+    "requirements.lock",
+    ".env.example",
+)
+
+# Secrets, real packets, raw waveforms, local databases, and generated
+# artifacts must never be added.
+IGNORED_PATHS = (
+    ".env",
+    ".env.production",
+    "secrets/api.pem",
+    "kubeconfig.prod",
+    "id_rsa",
+    "data/patients.db",
+    "audit/entry.json",
+    "logs/api.log",
+    "models/backbone_features_best.ckpt",
+    "artifacts/export.tar",
+    "raw_uploads/packet.bin",
+    "waveforms/ecg.npy",
+    "ocr_output/report.txt",
+    "captures/real_patient.bin",
+)
+
+# Synthetic test packets are the only exception to the binary ignore rule.
+ALLOWED_PATHS = (
+    "tests/fixtures/synthetic_packets/sample.bin",
+)
+
+
+def is_ignored(path: str) -> bool:
+    result = subprocess.run(
+        ["git", "check-ignore", "-q", "--", path],
+        cwd=ROOT,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        check=False,
+    )
+    if result.returncode not in (0, 1):
+        raise RuntimeError(f"git check-ignore failed for {path!r}")
+    return result.returncode == 0
+
+
+def main() -> int:
+    failures = []
+    for path in SOURCE_PATHS:
+        if is_ignored(path):
+            failures.append(f"source path is ignored: {path}")
+    for path in IGNORED_PATHS:
+        if not is_ignored(path):
+            failures.append(f"sensitive/generated path is not ignored: {path}")
+    for path in ALLOWED_PATHS:
+        if is_ignored(path):
+            failures.append(f"synthetic fixture path is ignored: {path}")
+
+    if failures:
+        print("ignore-rule check FAILED", file=sys.stderr)
+        for failure in failures:
+            print(f"  - {failure}", file=sys.stderr)
+        return 1
+    print("ignore-rule check passed")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

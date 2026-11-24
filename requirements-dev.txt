@@ -1,0 +1,6 @@
+# Test and quality-only dependencies. The runtime image installs requirements.lock.
+httpx==0.28.1
+pytest==8.4.2
+pytest-cov==6.3.0
+ruff==0.17.5
+mypy==1.19.1

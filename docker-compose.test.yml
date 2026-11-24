@@ -1,0 +1,56 @@
+name: cardiotwin
+
+services:
+  test:
+    profiles: ["test"]
+    image: ${DOCKER_IMAGE:-cardiotwin-api}:test
+    build:
+      context: .
+      target: test
+      additional_contexts:
+        wheelhouse: ${WHEELHOUSE_DIR:-./wheelhouse}
+    environment:
+      CARDIOTWIN_MODEL_DIR: /models
+      CARDIOTWIN_API_KEY: ""
+    volumes:
+      - ./models:/models:ro
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+
+  smoke:
+    profiles: ["smoke"]
+    image: ${DOCKER_IMAGE:-cardiotwin-api}:smoke
+    build:
+      context: .
+      target: test
+      additional_contexts:
+        wheelhouse: ${WHEELHOUSE_DIR:-./wheelhouse}
+    depends_on:
+      api:
+        condition: service_healthy
+    environment:
+      CARDIOTWIN_API_URL: http://api:8000
+      CARDIOTWIN_API_KEY: ${CARDIOTWIN_API_KEY:-}
+      CARDIOTWIN_CORS_ORIGIN: ${CARDIOTWIN_CORS_ORIGIN:-}
+      CARDIOTWIN_EXPECT_OLLAMA: ${CARDIOTWIN_EXPECT_OLLAMA:-false}
+      OBJECT_STORE_ENDPOINT: ${OBJECT_STORE_ENDPOINT:-http://minio:9000}
+      OBJECT_STORE_BUCKET: ${OBJECT_STORE_BUCKET:-cardiotwin}
+      OBJECT_STORE_ACCESS_KEY: ${MINIO_ROOT_USER:-cardiotwin}
+      OBJECT_STORE_SECRET_KEY: ${MINIO_ROOT_PASSWORD:-cardiotwin-dev-password}
+      OBJECT_STORE_USE_SSL: ${OBJECT_STORE_USE_SSL:-false}
+      OBJECT_STORE_REGION: ${OBJECT_STORE_REGION:-us-east-1}
+    volumes:
+      - ./scripts:/scripts:ro
+    command: ["python", "/scripts/docker_smoke_test.py"]
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL

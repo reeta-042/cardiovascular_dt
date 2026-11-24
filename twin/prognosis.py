@@ -19,9 +19,13 @@ from training.features import build_longitudinal_features
 from twin.engine import TwinEngine
 from twin.state_schema import EHRUpdateEvent, Event
 
-MODEL_PATH = os.path.abspath(os.path.join(
-    os.path.dirname(__file__), "..", "data",
-    "hypertension_trajectory_model.joblib"))
+_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+_DEFAULT_MODEL_PATH = os.path.join(
+    _ROOT, "data", "hypertension_trajectory_model.joblib")
+MODEL_PATH = os.environ.get("CARDIOTWIN_PROGNOSIS_MODEL") or (
+    os.path.join(os.environ["CARDIOTWIN_MODEL_DIR"],
+                 "hypertension_trajectory_model.joblib")
+    if os.environ.get("CARDIOTWIN_MODEL_DIR") else _DEFAULT_MODEL_PATH)
 MIN_HISTORY_VISITS = 3
 
 

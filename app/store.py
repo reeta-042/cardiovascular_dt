@@ -127,6 +127,30 @@ class PatientStore:
             obs = self._patients.get(patient_id, {}).get("observations") or []
             return obs[-1] if obs else None
 
+    def get_observation(self, patient_id: str,
+                        observation_id: str) -> Optional[Dict[str, Any]]:
+        with self._lock:
+            obs = self._patients.get(patient_id, {}).get("observations") or []
+            for item in reversed(obs):
+                if item.get("observation_id") == observation_id:
+                    return item
+            return None
+
+    def list_observations(self, patient_id: str, limit: int = 50,
+                          offset: int = 0) -> List[Dict[str, Any]]:
+        with self._lock:
+            obs = self._patients.get(patient_id, {}).get("observations") or []
+            return list(reversed(obs))[offset:offset + limit]
+
+    def list_records(self, patient_id: str, limit: int = 50,
+                     offset: int = 0) -> List[Dict[str, Any]]:
+        with self._lock:
+            records = [record for record in self._records.values()
+                       if str(record.get("patient_id")) == patient_id]
+            records.sort(key=lambda item: item.get("measurement_timestamp")
+                         or 0.0, reverse=True)
+            return records[offset:offset + limit]
+
     def put_fusion(self, patient_id: str, fusion: Dict[str, Any]) -> None:
         with self._lock:
             patient = self._patient(patient_id)
@@ -159,5 +183,17 @@ class PatientStore:
             }
 
 
-store = PatientStore(max_patients=settings.max_store_patients,
-                     audit=AuditLog(settings.audit_dir))
+def build_store():
+    """Use PostgreSQL when configured, otherwise the in-memory dev store."""
+    audit = AuditLog(settings.audit_dir)
+    if settings.database_url:
+        from app.store_db import DatabasePatientStore
+        return DatabasePatientStore(
+            settings.database_url,
+            max_patients=settings.max_store_patients,
+            audit=audit,
+        )
+    return PatientStore(max_patients=settings.max_store_patients, audit=audit)
+
+
+store = build_store()

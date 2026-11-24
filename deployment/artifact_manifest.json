@@ -1,0 +1,41 @@
+{
+  "schema_version": "cardiotwin-artifact-manifest-v1",
+  "artifact_version": "local-2026-11-17",
+  "artifacts": [
+    {
+      "name": "sensor_backbone",
+      "filename": "backbone_features_best.ckpt",
+      "sha256": "fee51fa28f718e7d08aa06be9f4383a6b2919bef355ca30af5c8eac4ec7b766e",
+      "required": true,
+      "validation_status": "research_only"
+    },
+    {
+      "name": "cardiosynx",
+      "filename": "cardiosynx.ckpt",
+      "sha256": "8e201d8c95e38a525086066e7564b7b7af0a64bd6233ae3b2dfb30a7e1831d73",
+      "required": true,
+      "validation_status": "synthetic_only"
+    },
+    {
+      "name": "feature_stats",
+      "filename": "deploy_feature_stats.npz",
+      "sha256": "12b6008744828a4db8118bdcde6a6c9977047e5fcc4cbbeb2e894a2bccd558de",
+      "required": true,
+      "validation_status": "deterministic"
+    },
+    {
+      "name": "phi_M_surrogate",
+      "filename": "phi_M_surrogate.ckpt",
+      "sha256": "41154b4a9a7929d36045afa816044e103faefdd7946cb794aea0ea3392dcb0c1",
+      "required": false,
+      "validation_status": "research_only"
+    },
+    {
+      "name": "phi_norm_stats",
+      "filename": "phi_M_norm_stats.npz",
+      "sha256": "82cf7a1c6686c3a5fad78b81ad68d3a910524cd08660d0e53eb288ad8de5c73c",
+      "required": false,
+      "validation_status": "deterministic"
+    }
+  ]
+}

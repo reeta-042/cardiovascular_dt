@@ -1,0 +1,44 @@
+{
+  "gate_pass": true,
+  "verdict": "pass_synthetic_only",
+  "criteria": {
+    "G1_sensor_retraining_required": {
+      "pass": true,
+      "detail": "MIMIC 73.12 vs cohort 28.38 mmHg mean RMSE"
+    },
+    "G2_fusion_beats_sensor": {
+      "pass": true,
+      "detail": "fusion 25.30 vs sensor 28.38 mmHg"
+    },
+    "G3_fusion_not_worse_than_prior": {
+      "pass": true,
+      "detail": "fusion 25.30 vs prior 39.21 mmHg"
+    },
+    "G4_learned_beats_both": {
+      "pass": true,
+      "detail": "learned 17.40 vs best single source 28.38"
+    },
+    "G5_all_metrics_finite": {
+      "pass": true,
+      "detail": "no NaN/Inf in required metrics"
+    },
+    "G6_synthetic_only_labelling": {
+      "pass": true,
+      "detail": "validation_status='synthetic_only'"
+    }
+  },
+  "measured_mean_rmse": {
+    "sensor_mimic_only": 73.12408772007822,
+    "sensor_only": 28.38004867010542,
+    "prior_only": 39.21406797763565,
+    "bayesian_fusion": 25.303673216029274,
+    "prior_aware_net": 17.39519499885153
+  },
+  "validation_status": "synthetic_only",
+  "clinical_validation": false,
+  "notes": [
+    "A pass is synthetic architecture evidence, not clinical validity.",
+    "R/C/SV remain research-only; SBP/DBP here are not held-out real",
+    "patient measurements."
+  ]
+}

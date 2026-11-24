@@ -32,10 +32,11 @@ clinical scores from whatever the caller has on file.
 
 from __future__ import annotations
 
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
 import numpy as np
 
+from ehr.clinical_scores import bp_category
 from twin.state_schema import THETA_NAMES, State, iso_from_ts
 from twin.uncertainty import Z_90, interval_bounds
 from physiology.numerical_windkessel import is_plausible, simulate
@@ -218,6 +219,8 @@ def build_report(state: State,
         "pressure": pressure,
         "clinical": clinical,
         "summary": _summary(state, theta, pressure, dynamics, clinical),
+        "clinician_summary": _clinician_summary(state, theta, pressure, dynamics, clinical),
+        "patient_summary": _patient_summary(state, theta, pressure, dynamics, clinical),
         "notes": [
             "R/C/SV and any dynamic-state output are UNVALIDATED model "
             "parameters: read them as directional, never as measurements.",
@@ -268,3 +271,194 @@ def _summary(state: State, theta: Dict[str, Any],
     else:
         parts.append("No EHR record on file.")
     return " ".join(parts)
+
+
+def _determine_patient_guidance(bp_category_str: str, plausible: bool,
+                                sbp: float, dbp: float, hr: float) -> Dict[str, Any]:
+    """Deterministic non-pharmacological lifestyle and dietary guidance.
+
+    Grounded in ACC/AHA 2017 & ESC 2023 hypertension guidelines.
+    """
+    cat_lower = bp_category_str.lower()
+    is_crisis = "crisis" in cat_lower or sbp >= 180.0 or dbp >= 120.0
+    is_stage2 = "stage 2" in cat_lower or sbp >= 140.0 or dbp >= 90.0
+    is_stage1 = "stage 1" in cat_lower or sbp >= 130.0 or dbp >= 80.0
+    is_elevated = "elevated" in cat_lower or (sbp >= 120.0 and dbp < 80.0)
+
+    # 1. Diet guidance (DASH eating plan & sodium targets)
+    diet: List[str] = [
+        "Follow the Dietary Approaches to Stop Hypertension (DASH) eating plan: focus on vegetables, fruits, whole grains, and low-fat dairy.",
+        "Limit dietary foods high in saturated fats and avoid trans fats.",
+    ]
+    if is_stage2 or is_crisis:
+        diet.append("Strict sodium target: Reduce sodium intake to under 1,500 mg per day.")
+        diet.append("Enhance dietary potassium intake (3,500-5,000 mg/day) through whole foods unless contraindicated by renal disease.")
+    elif is_stage1 or is_elevated:
+        diet.append("Moderate sodium reduction: Aim for less than 2,000 mg of sodium per day (approx. 1 teaspoon of table salt).")
+        diet.append("Include potassium-rich foods (bananas, spinach, sweet potatoes, legumes) daily.")
+    else:
+        diet.append("Maintain a balanced diet rich in dietary fiber and keep sodium intake below 2,300 mg per day.")
+
+    # 2. Activity guidance
+    if is_crisis:
+        activity: List[str] = [
+            "Rest immediately and avoid vigorous or strenuous physical exertion until evaluated by a healthcare professional.",
+        ]
+    else:
+        activity = [
+            "Aim for at least 150 minutes of moderate-intensity aerobic exercise per week (e.g., 30 minutes of brisk walking 5 days a week).",
+            "Incorporate dynamic resistance / strength training 2 to 3 days per week.",
+            "Maintain a healthy body weight; modest weight loss reduces systolic and diastolic vascular load.",
+        ]
+
+    # 3. Monitoring guidance
+    monitoring: List[str] = [
+        "Record your blood pressure and heart rate twice daily (morning and evening) under resting conditions.",
+        "Wear your monitoring sensor consistently to capture longitudinal cardiovascular trends.",
+    ]
+
+    # 4. Red-flag escalation triggers
+    red_flags: List[str] = []
+    is_emergency = False
+
+    if is_crisis:
+        red_flags.append(
+            "CRITICAL: Severely high blood pressure detected (SBP >= 180 or DBP >= 120 mmHg). "
+            "Seek emergency medical evaluation immediately if you experience chest pain, shortness of breath, severe headache, numbness/weakness, or vision changes."
+        )
+        is_emergency = True
+    elif is_stage2:
+        red_flags.append(
+            "Elevated cardiovascular risk (Stage 2 Hypertension). Schedule an appointment with your healthcare provider for clinical review."
+        )
+
+    if sbp < 90.0 or dbp < 60.0:
+        red_flags.append(
+            "Low blood pressure warning (Hypotension). If experiencing dizziness, lightheadedness, or feeling faint, sit or lie down immediately and consult your doctor."
+        )
+
+    if hr > 120.0:
+        red_flags.append(
+            f"High resting heart rate detected ({int(hr)} bpm). Rest in a seated position; if rapid heart rate persists with dizziness or palpitations, contact a physician."
+        )
+        is_emergency = True
+    elif hr < 45.0:
+        red_flags.append(
+            f"Low resting heart rate detected ({int(hr)} bpm). Consult your clinician if accompanied by fatigue, weakness, or lightheadedness."
+        )
+
+    return {
+        "diet": diet,
+        "activity": activity,
+        "monitoring": monitoring,
+        "red_flags": red_flags,
+        "is_emergency": is_emergency,
+    }
+
+
+def _clinician_summary(state: State, theta: Dict[str, Any],
+                       pressure: Dict[str, Any], dynamics: Dict[str, Any],
+                       clinical: Dict[str, Any]) -> Dict[str, Any]:
+    """Dense, technical assessment for healthcare providers."""
+    r, c, hr, sv = theta["R"], theta["C"], theta["HR"], theta["SV"]
+    sbp = pressure["SBP"]["value"]
+    dbp = pressure["DBP"]["value"]
+    map_val = pressure["MAP"]["value"]
+    pp = pressure["PP"]["value"]
+
+    c_val = c["value"]
+    r_val = r["value"]
+
+    stiffness_flag = "normal"
+    if c_val < 0.8:
+        stiffness_flag = "stiffened_compliance_low"
+    elif c_val > 1.8:
+        stiffness_flag = "elevated_compliance"
+
+    resistance_flag = "normal"
+    if r_val > 1.5:
+        resistance_flag = "elevated_resistance"
+    elif r_val < 0.8:
+        resistance_flag = "low_resistance"
+
+    active = dynamics.get("active_dynamic_state")
+    med_effect = dynamics.get("med_effect", {}).get("value", 0.0)
+
+    notes = [
+        f"Simulated hemodynamics at {iso_from_ts(state.last_updated)}: SBP {sbp:.1f} mmHg, DBP {dbp:.1f} mmHg, MAP {map_val:.1f} mmHg, PP {pp:.1f} mmHg.",
+        f"Vascular estimates: Systemic vascular resistance R = {r_val:.2f} [{r['lo']:.2f}, {r['hi']:.2f}] mmHg*s/mL ({resistance_flag}); Arterial compliance C = {c_val:.2f} [{c['lo']:.2f}, {c['hi']:.2f}] mL/mmHg ({stiffness_flag}).",
+        f"Stroke volume SV = {sv['value']:.1f} mL, HR = {hr['value']:.0f} bpm (measured error +/- 10.6 mmHg patient RMSE).",
+    ]
+    if stiffness_flag == "stiffened_compliance_low":
+        notes.append("Reduced arterial compliance indicated: consistent with increased vascular stiffness / arterial aging.")
+    if active:
+        notes.append(f"Dynamic state active: '{active}' with effect {med_effect:.2f}.")
+
+    return {
+        "text": " ".join(notes),
+        "hemodynamic_assessment": {
+            "vascular_resistance_category": resistance_flag,
+            "arterial_compliance_category": stiffness_flag,
+            "is_plausible": pressure["SBP"]["physiologically_plausible"],
+            "model_error_rmse_mmhg": MEASURED_BP_ERROR["patient_rmse_mmhg"],
+        },
+        "validation_caveat": (
+            "R, C, and SV are unvalidated model estimates derived via Windkessel ODE solver; "
+            "interpret directionally alongside clinical cuff and lab markers."
+        ),
+    }
+
+
+def _patient_summary(state: State, theta: Dict[str, Any],
+                     pressure: Dict[str, Any], dynamics: Dict[str, Any],
+                     clinical: Dict[str, Any]) -> Dict[str, Any]:
+    """8th-grade reading level summary with actionable lifestyle advice for patients."""
+    sbp = pressure["SBP"]["value"]
+    dbp = pressure["DBP"]["value"]
+    hr = theta["HR"]["value"]
+    plausible = pressure["SBP"]["physiologically_plausible"]
+
+    category = bp_category(sbp, dbp)
+
+    status_explanations = {
+        "Normal": (
+            f"Your blood pressure is currently in the normal range at approximately {int(round(sbp))}/{int(round(dbp))} mmHg. "
+            f"Your resting heart rate is {int(round(hr))} beats per minute. Keep up your healthy daily habits!"
+        ),
+        "Elevated": (
+            f"Your blood pressure is slightly elevated at approximately {int(round(sbp))}/{int(round(dbp))} mmHg. "
+            f"This is not high blood pressure yet, but taking steps today with diet and physical activity can prevent it from increasing."
+        ),
+        "Hypertension Stage 1": (
+            f"Your blood pressure is in the Stage 1 range at approximately {int(round(sbp))}/{int(round(dbp))} mmHg. "
+            f"Your doctor can help you with healthy lifestyle changes and monitor whether treatment is needed."
+        ),
+        "Hypertension Stage 2": (
+            f"Your blood pressure is in the Stage 2 range at approximately {int(round(sbp))}/{int(round(dbp))} mmHg. "
+            f"We recommend checking in with your healthcare team to review your blood pressure numbers and management plan."
+        ),
+        "Hypertensive Crisis": (
+            f"Your blood pressure is severely high at approximately {int(round(sbp))}/{int(round(dbp))} mmHg. "
+            f"Please take this reading seriously. If you have any unusual symptoms, seek medical care right away."
+        ),
+        "Unclassified": (
+            f"Your estimated blood pressure is {int(round(sbp))}/{int(round(dbp))} mmHg with a resting heart rate of {int(round(hr))} bpm."
+        ),
+    }
+
+    status_text = status_explanations.get(category, status_explanations["Unclassified"])
+    guidance = _determine_patient_guidance(category, plausible, sbp, dbp, hr)
+
+    return {
+        "reading_level": "8th-grade",
+        "bp_category": category,
+        "status_text": status_text,
+        "guidance": {
+            "diet": guidance["diet"],
+            "activity": guidance["activity"],
+            "monitoring": guidance["monitoring"],
+        },
+        "red_flags": guidance["red_flags"],
+        "has_emergency_alert": guidance["is_emergency"],
+    }
+

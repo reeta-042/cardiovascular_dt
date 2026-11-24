@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import threading
 from typing import List
 
@@ -22,7 +23,10 @@ def _get_reader():
     with _READER_LOCK:
         if _READER is None:
             import easyocr
-            _READER = easyocr.Reader(["en"], gpu=False, verbose=False)
+            model_dir = os.environ.get("CARDIOTWIN_EASYOCR_MODEL_DIR") or None
+            _READER = easyocr.Reader(
+                ["en"], gpu=False, verbose=False,
+                model_storage_directory=model_dir)
         return _READER
 
 

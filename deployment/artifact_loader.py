@@ -62,8 +62,9 @@ def load_phi_surrogate():
     """Lazily load the frozen theta->pressure surrogate."""
     global _phi, _norm
     if _phi is None:
-        import numpy as np
         import mindspore as ms
+        import numpy as np
+
         from training.models import SurrogateNet
 
         net = SurrogateNet()
@@ -82,8 +83,8 @@ def theta_to_pressures(theta) -> dict:
     surrogate-parity tests and offline evaluation; do not call it from the API
     or twin.
     """
-    import numpy as np
     import mindspore as ms
+    import numpy as np
 
     phi, norm = load_phi_surrogate()
     tn = ((np.asarray(theta, dtype=np.float64) - norm["theta_mean"]) /

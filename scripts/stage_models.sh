@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# Stage tracked serving artifacts into a local model directory for Compose.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+DEST="${CARDIOTWIN_MODEL_DIR:-$ROOT/models}"
+
+mkdir -p "$DEST"
+
+for artifact in \
+    backbone_features_best.ckpt \
+    cardiosynx.ckpt \
+    deploy_feature_stats.npz \
+    phi_M_surrogate.ckpt \
+    phi_M_norm_stats.npz; do
+    if [ -f "$ROOT/$artifact" ]; then
+        cp -f "$ROOT/$artifact" "$DEST/$artifact"
+    fi
+done
+
+if [ -f "$ROOT/data/hypertension_trajectory_model.joblib" ]; then
+    cp -f "$ROOT/data/hypertension_trajectory_model.joblib" "$DEST/"
+fi
+
+cd "$ROOT"
+python -m deployment.artifact_fetch \
+    --manifest "$ROOT/deployment/artifact_manifest.json" \
+    --destination "$DEST" \
+    --check
+
+echo "Model artifacts staged in $DEST"

@@ -1,0 +1,85 @@
+# Version control, local environments, and generated caches
+.git
+.gitignore
+.github
+__pycache__
+**/__pycache__
+*.py[cod]
+.pytest_cache
+.mypy_cache
+.ruff_cache
+.coverage
+.coverage.*
+coverage.xml
+htmlcov
+.venv
+venv
+env
+.env
+.env.*
+!.env.example
+secrets
+
+# Credentials / certificates
+*.pem
+*.key
+*.p12
+*.pfx
+*.crt
+*.cer
+kubeconfig*
+id_rsa
+id_ed25519
+
+# Large or sensitive data and training inputs
+dataset
+data
+cardiotwin_population_data
+papers to be reviewed
+archive
+readmes
+docs
+*.csv
+*.parquet
+*.npz
+*.npy
+*.ckpt
+*.onnx
+*.tflite
+*.pkl
+*.joblib
+*.h5
+*.pt
+*.pth
+*.safetensors
+# Staged EasyOCR weights used by the image preload step
+!easyocr_models/*.pth
+
+# Raw sensor packets, waveforms, OCR output, and local databases
+*.bin
+*.ecg
+*.ppg
+*.edf
+*.wfdb
+*.raw
+*.sqlite
+*.sqlite3
+*.db
+*.dump
+raw_uploads
+ocr_output
+waveforms
+patient_data
+
+# Local model/volume staging and runtime state
+models
+artifacts
+audit
+logs
+
+# Unrelated legacy trees
+zerod_scripts
+ehr_scripts
+
+# Tests are intentionally included for the Docker `test` stage.
+# The runtime image only COPYs application packages.

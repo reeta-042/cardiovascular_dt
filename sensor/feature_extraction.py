@@ -1,5 +1,5 @@
 import numpy as np
-from scipy.signal import find_peaks
+from scipy.signal import decimate, find_peaks
 
 FS = 125
 
@@ -174,6 +174,19 @@ def extract_features_with_quality(ecg, ppg, fs=FS):
       ptt_raw_strength, ptt_quality, hr_fallback, ptt_fallback,
       rhythm_irregular, rr_cv, valid_beats, total_beats, quality.
     """
+    # Auto-decimate higher hardware sample rates down to 125 Hz
+    if abs(float(fs) - 1000.0) < 1.0:
+        ecg = decimate(np.asarray(ecg, dtype=np.float64), q=8)
+        ppg = decimate(np.asarray(ppg, dtype=np.float64), q=8)
+        fs = 125.0
+    elif abs(float(fs) - 250.0) < 1.0:
+        ecg = decimate(np.asarray(ecg, dtype=np.float64), q=2)
+        ppg = decimate(np.asarray(ppg, dtype=np.float64), q=2)
+        fs = 125.0
+    else:
+        ecg = np.asarray(ecg, dtype=np.float64)
+        ppg = np.asarray(ppg, dtype=np.float64)
+
     r_peaks = detect_r_peaks(ecg, fs)
     hr_fallback = len(r_peaks) < MIN_VALID_BEATS
     if not hr_fallback:

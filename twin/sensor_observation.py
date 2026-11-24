@@ -49,12 +49,14 @@ PTT_STRENGTH_INDEX = FEATURE_NAMES.index("PTT_strength")
 N_FEATURES = len(FEATURE_NAMES)
 
 _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-CHECKPOINT_PATH = os.path.join(_ROOT, "backbone_features_best.ckpt")
-CARDIOSYNX_CHECKPOINT_PATH = os.path.join(_ROOT, "cardiosynx.ckpt")
-FEATURE_STATS_PATH = os.path.join(_ROOT, "deploy_feature_stats.npz")
+_MODEL_DIR = os.environ.get("CARDIOTWIN_MODEL_DIR") or _ROOT
+_DATA_DIR = os.environ.get("CARDIOTWIN_DATA_DIR") or _ROOT
+CHECKPOINT_PATH = os.path.join(_MODEL_DIR, "backbone_features_best.ckpt")
+CARDIOSYNX_CHECKPOINT_PATH = os.path.join(_MODEL_DIR, "cardiosynx.ckpt")
+FEATURE_STATS_PATH = os.path.join(_MODEL_DIR, "deploy_feature_stats.npz")
 VAL_FEATURES_PATH = os.path.join(
-    _ROOT, "cardiotwin_population_data", "val_features.npz")
-SYNTH_FEATURES_PATH = os.path.join(_ROOT, "synthetic_wave_features.npz")
+    _DATA_DIR, "cardiotwin_population_data", "val_features.npz")
+SYNTH_FEATURES_PATH = os.path.join(_DATA_DIR, "synthetic_wave_features.npz")
 
 # Safety floor: a residual variance is never trusted below this fraction of
 # the physiological span (a near-zero residual would make the filter believe

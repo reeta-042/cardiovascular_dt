@@ -1,0 +1,328 @@
+"""Binary sensor packet intake and upload status API."""
+
+from __future__ import annotations
+
+import uuid
+from typing import Any, Dict, Optional
+
+from fastapi import APIRouter, Depends, Request
+
+from app.api_models import (
+    SensorObservationResponse,
+    SensorUploadResponse,
+    SensorUploadResultResponse,
+)
+from app.db import session_scope
+from app.errors import StageError
+from app.persistence_models import DeviceRow, PatientRow
+from app.security.principal import Principal, get_principal
+from app.security.rbac import require_patient_access
+from app.services import observations, raw_store, uploads
+from deployment.config import settings
+from sensor.binary_packet import decode_packet, packet_sha256
+from sensor.binary_packet_schema import PacketRejected
+
+router = APIRouter(prefix="/sensor", tags=["sensor"])
+
+_FORM_META_KEYS = ("patient_id", "device_id", "idempotency_key",
+                   "sequence", "consent_version", "hospital_id")
+
+
+def _limit() -> int:
+    return max(1, settings.max_upload_mb) * 1024 * 1024
+
+
+async def _read_request(request: Request) -> tuple[bytes, Dict[str, Any]]:
+    content_type = request.headers.get("content-type", "")
+    meta: Dict[str, Any] = {}
+    if content_type.startswith("multipart/form-data"):
+        form = await request.form()
+        upload = form.get("file") or form.get("packet")
+        if upload is None or not hasattr(upload, "read"):
+            raise StageError("sensor", "file_missing",
+                             "multipart upload needs a 'file' packet part", 422)
+        data = await upload.read()
+        for name in _FORM_META_KEYS:
+            value = form.get(name)
+            if value is not None and str(value) != "":
+                meta[name] = str(value)
+        if meta.get("sequence") is not None:
+            try:
+                meta["sequence"] = int(meta["sequence"])
+            except ValueError as exc:
+                raise StageError("sensor", "invalid_sequence",
+                                 "sequence must be an integer", 422) from exc
+    else:
+        data = await request.body()
+        header_map = {
+            "patient_id": "x-patient-id",
+            "device_id": "x-device-id",
+            "idempotency_key": "idempotency-key",
+            "consent_version": "x-consent-version",
+        }
+        for name, header in header_map.items():
+            value = request.headers.get(header)
+            if value:
+                meta[name] = value
+    if not data:
+        raise StageError("sensor", "empty_packet", "empty sensor packet", 422)
+    if len(data) > _limit():
+        raise StageError("sensor", "packet_too_large",
+                         f"packet exceeds {settings.max_upload_mb} MB", 413)
+    return data, meta
+
+
+def _parse(data: bytes):
+    try:
+        return decode_packet(data, max_bytes=_limit())
+    except PacketRejected as exc:
+        raise StageError("sensor", exc.code.value, exc.message, 422,
+                         exc.details) from exc
+
+
+def _check_device(principal: Principal, packet, patient_id: str) -> None:
+    device_id = str(packet.metadata.device_id)
+    meta_device = packet.metadata.device_id
+    with session_scope() as session:
+        row = session.get(DeviceRow, device_id)
+        if row is not None:
+            if (row.patient_id != patient_id or row.status != "active"
+                    or row.revoked_at is not None):
+                raise StageError("sensor", "device_not_paired",
+                                 "device is not paired to this patient", 403)
+            row.last_seen_at = __import__("time").time()
+            return
+    if settings.auth_required and not principal.is_dev:
+        raise StageError("sensor", "device_not_paired",
+                         "packet device is not registered", 403,
+                         {"device_id": str(meta_device)})
+
+
+def _patient_consent(patient_id: str) -> tuple[Optional[str], str, str]:
+    with session_scope() as session:
+        row = session.get(PatientRow, patient_id)
+        if row is None or row.deleted_at is not None:
+            raise StageError("patient", "patient_not_found",
+                             "patient not found", 404)
+        return row.hospital_id, row.consent_status, row.retention_policy
+
+
+def _upload_response(row: Dict[str, Any],
+                     duplicate: bool = False) -> Dict[str, Any]:
+    result = row.get("validation_result") or {}
+    retention = {
+        "policy": row.get("retention_policy"),
+        "stored": bool(row.get("raw_object_key")),
+        "object_key": row.get("raw_object_key"),
+        "encryption": row.get("encryption_mode"),
+        "expires_at": row.get("retention_expires_at"),
+        "reason": result.get("raw_retention_reason"),
+    }
+    return {
+        "upload_id": row["upload_id"],
+        "patient_id": row["patient_id"],
+        "device_id": row.get("device_id"),
+        "status": row["status"],
+        "duplicate": duplicate,
+        "packet_id": result.get("packet_id") or "",
+        "packet_sha256": row["packet_sha256"],
+        "packet_format_version": row.get("format_version") or 1,
+        "packet_size": row.get("packet_size") or 0,
+        "sample_rate_hz": row.get("sample_rate_hz"),
+        "ecg_count": row.get("ecg_count"),
+        "ppg_count": row.get("ppg_count"),
+        "capture_start_us": row.get("captured_at_us"),
+        "quality": row.get("quality"),
+        "raw_retention": retention,
+    }
+
+
+def _process_packet(data: bytes, meta: Dict[str, Any],
+                    principal: Principal) -> tuple[Dict[str, Any], Optional[Dict[str, Any]], bool]:
+    packet = _parse(data)
+    packet_meta = packet.to_metadata_dict()
+    packet_patient = str(packet.metadata.patient_id)
+    patient_id = str(meta.get("patient_id") or packet_patient)
+    if patient_id != packet_patient:
+        raise StageError("sensor", "patient_mismatch",
+                         "packet patient_id does not match request patient_id",
+                         422)
+    meta_device = meta.get("device_id")
+    if meta_device and str(meta_device) != str(packet.metadata.device_id):
+        raise StageError("sensor", "device_mismatch",
+                         "packet device_id does not match request device_id",
+                         422)
+    require_patient_access(principal, patient_id, scope="write")
+    _check_device(principal, packet, patient_id)
+    hospital_id, consent_status, retention_policy = _patient_consent(patient_id)
+
+    sha = packet_sha256(data)
+    idem = meta.get("idempotency_key")
+    if idem:
+        previous = uploads.find_by_idempotency(idem)
+        if previous is not None:
+            if previous["patient_id"] != patient_id:
+                raise StageError("sensor", "idempotency_conflict",
+                                 "idempotency key belongs to another patient",
+                                 409)
+            return previous, previous.get("observation"), True
+    previous = uploads.find_by_sha256(patient_id, sha)
+    if previous is not None:
+        return previous, previous.get("observation"), True
+
+    upload_id = str(uuid.uuid4())
+    base = {
+        "upload_id": upload_id,
+        "patient_id": patient_id,
+        "device_id": str(packet.metadata.device_id),
+        "hospital_id": hospital_id,
+        "status": "received",
+        "sequence": meta.get("sequence"),
+        "captured_at_us": packet.metadata.capture_start_us,
+        "packet_sha256": sha,
+        "packet_size": len(data),
+        "format_version": packet.metadata.format_version,
+        "sample_rate_hz": packet.metadata.sample_rate_hz,
+        "ecg_count": packet.metadata.ecg_count,
+        "ppg_count": packet.metadata.ppg_count,
+        "consent_version": meta.get("consent_version"),
+        "validation_result": {
+            "packet_id": str(packet.metadata.packet_id),
+            "packet_format": "cardiotwin-binary-sensor-packet",
+            "channels": packet_meta["channel_layout"],
+        },
+        "idempotency_key": idem,
+    }
+    uploads.create_upload(base)
+
+    if not packet.metadata.has_ecg or not packet.metadata.has_ppg:
+        message = ("both ECG and PPG channels are required for a fusion-ready "
+                   "observation")
+        uploads.update_upload(
+            upload_id, status="rejected", error_code="missing_channel",
+            error_message=message)
+        raise StageError("sensor", "missing_channel", message, 422,
+                         {"upload_id": upload_id})
+    if packet.metadata.ecg_count != packet.metadata.ppg_count:
+        message = ("ECG and PPG must contain the same number of samples for a "
+                   "simultaneous window")
+        uploads.update_upload(
+            upload_id, status="rejected", error_code="unequal_channel_lengths",
+            error_message=message)
+        raise StageError("sensor", "unequal_channel_lengths", message, 422,
+                         {"ecg_count": packet.metadata.ecg_count,
+                          "ppg_count": packet.metadata.ppg_count,
+                          "upload_id": upload_id})
+
+    observation = observations.observe_patient(
+        patient_id, packet.ecg, packet.ppg,
+        fs=float(packet.metadata.sample_rate_hz),
+        packet_meta={
+            **packet_meta,
+            "upload_id": upload_id,
+            "packet_sha256": sha,
+            "duration_seconds": packet.duration_seconds,
+            "channels": [name for name, present in (
+                ("ecg", packet.metadata.has_ecg),
+                ("ppg", packet.metadata.has_ppg)) if present],
+        })
+    raw = raw_store.maybe_store_raw(
+        data, upload_id=upload_id, patient_id=patient_id,
+        hospital_id=hospital_id, consent_status=consent_status,
+        retention_policy=retention_policy,
+        raw_requested=packet.metadata.raw_retention_requested)
+    validation = dict(base["validation_result"])
+    validation["raw_retention_reason"] = raw.get("reason")
+    updated = uploads.update_upload(
+        upload_id, status="processed", processed_at=observation["timestamp"],
+        quality=observation["quality"],
+        observation=observation,
+        validation_result=validation,
+        raw_object_key=raw.get("object_key"),
+        raw_sha256=raw.get("raw_sha256"),
+        raw_size=raw.get("raw_size"),
+        retention_policy=raw.get("retention_policy") or retention_policy,
+        retention_expires_at=raw.get("retention_expires_at"),
+        encryption_mode=raw.get("encryption_mode"),
+    )
+    return updated, observation, False
+
+
+@router.post("/observe", response_model=SensorObservationResponse)
+async def observe(request: Request,
+                  principal: Principal = Depends(get_principal)):
+    data, meta = await _read_request(request)
+    _, observation, _ = _process_packet(data, meta, principal)
+    return observation
+
+
+@router.post("/uploads", status_code=202,
+             response_model=SensorUploadResponse)
+async def create_upload(request: Request,
+                        principal: Principal = Depends(get_principal)):
+    data, meta = await _read_request(request)
+    row, _, duplicate = _process_packet(data, meta, principal)
+    return _upload_response(row, duplicate=duplicate)
+
+
+@router.post("/uploads/sync")
+async def sync_uploads(request: Request,
+                       principal: Principal = Depends(get_principal)):
+    content_type = request.headers.get("content-type", "")
+    if not content_type.startswith("multipart/form-data"):
+        raise StageError("sensor", "sync_requires_multipart",
+                         "offline sync expects multipart packet files", 422)
+    form = await request.form()
+    files = [file for file in form.getlist("files") if hasattr(file, "read")]
+    if not files:
+        raise StageError("sensor", "file_missing",
+                         "offline sync needs one or more 'files' parts", 422)
+    results = []
+    for file in files:
+        data = await file.read()
+        try:
+            row, _, duplicate = _process_packet(data, {}, principal)
+            results.append({
+                "filename": getattr(file, "filename", None),
+                "status": "accepted",
+                "duplicate": duplicate,
+                "upload": _upload_response(row, duplicate=duplicate),
+            })
+        except StageError as exc:
+            results.append({
+                "filename": getattr(file, "filename", None),
+                "status": "rejected",
+                "error": exc.to_dict(),
+            })
+    return {"results": results, "count": len(results)}
+
+
+@router.get("/uploads/{upload_id}", response_model=SensorUploadResponse)
+def get_upload(upload_id: str,
+               principal: Principal = Depends(get_principal)):
+    row = uploads.get_upload(upload_id)
+    if row is None:
+        raise StageError("sensor", "upload_not_found",
+                         "sensor upload not found", 404)
+    require_patient_access(principal, row["patient_id"], scope="read")
+    return _upload_response(row)
+
+
+@router.get("/uploads/{upload_id}/result",
+            response_model=SensorUploadResultResponse)
+def upload_result(upload_id: str,
+                  principal: Principal = Depends(get_principal)):
+    row = uploads.get_upload(upload_id)
+    if row is None:
+        raise StageError("sensor", "upload_not_found",
+                         "sensor upload not found", 404)
+    require_patient_access(principal, row["patient_id"], scope="read")
+    error = None
+    if row.get("error_code"):
+        error = {"code": row["error_code"], "message": row.get("error_message")}
+    return {
+        "upload_id": upload_id,
+        "status": row["status"],
+        "result": row.get("observation"),
+        "error": error,
+    }

@@ -1,0 +1,344 @@
+{
+  "name": "prior_aware_cohort_eval",
+  "created_utc": "2026-11-05T19:06:47Z",
+  "validation_status": "synthetic_only",
+  "environment": {
+    "python": "3.9.23",
+    "platform": "Linux-6.18.54.1-microsoft-standard-WSL2-x86_64-with-glibc2.35",
+    "numpy": "1.26.4",
+    "scipy": "1.13.1",
+    "mindspore": "2.9.0"
+  },
+  "artifacts": [
+    {
+      "path": "sensor_cohort.ckpt",
+      "kind": "mindspore_checkpoint",
+      "validation_status": "synthetic_only",
+      "purpose": "sensor backbone retrained on the synthetic cohort",
+      "exists": true,
+      "bytes": 21212,
+      "sha256": "77aadaf664add3f4dcaf4fe7cd88ca1417b9587407aaf2a9b9ba2e6bb3b94207"
+    },
+    {
+      "path": "prior_aware_cohort.ckpt",
+      "kind": "mindspore_checkpoint",
+      "validation_status": "synthetic_only",
+      "purpose": "prior-aware model trained on the synthetic cohort",
+      "exists": true,
+      "bytes": 47452,
+      "sha256": "8e201d8c95e38a525086066e7564b7b7af0a64bd6233ae3b2dfb30a7e1831d73"
+    },
+    {
+      "path": "prior_aware_cohort_metrics.json",
+      "kind": "json",
+      "validation_status": "synthetic_only",
+      "purpose": "ablation metrics",
+      "exists": true,
+      "bytes": 9832,
+      "sha256": "c8c89d4a1a4b15edf24ae139704796ed864b3a540a78f5ecb9f3158d56a49bdc"
+    }
+  ],
+  "data": {
+    "cohort": "data/synthetic/cohort_v1"
+  },
+  "config": {
+    "epochs": 200,
+    "batch_size": 64,
+    "lr": 0.002,
+    "feature_stats": "deploy_feature_stats.npz"
+  },
+  "seeds": {
+    "training": 0
+  },
+  "metrics": {
+    "sensor_mimic_only": {
+      "sbp_rmse": 84.28134079015834,
+      "dbp_rmse": 61.9668346499981,
+      "sbp_mae": 74.94718624995305,
+      "dbp_mae": 53.57806352468637,
+      "map_rmse": 69.00615863646364,
+      "pp_rmse": 27.319549018585807,
+      "mean_rmse": 73.12408772007822,
+      "sbp_rmse_ci95": [
+        75.17608950025694,
+        93.71630298917938
+      ],
+      "theta_mae": {
+        "R": 0.36799296736717224,
+        "C": 0.2464803852714025,
+        "HR": 3.3876816676213193,
+        "SV": 25.704526094289925
+      },
+      "hr_rmse": 4.404349450362185,
+      "bp_calibration": {
+        "SBP": {
+          "0.50": {
+            "half_width_mmhg": 63.81425476074219,
+            "coverage": 0.4423076923076923,
+            "target_coverage": 0.5
+          },
+          "0.80": {
+            "half_width_mmhg": 120.92066955566406,
+            "coverage": 0.8653846153846154,
+            "target_coverage": 0.8
+          },
+          "0.90": {
+            "half_width_mmhg": 137.9757843017578,
+            "coverage": 0.9615384615384616,
+            "target_coverage": 0.9
+          }
+        },
+        "DBP": {
+          "0.50": {
+            "half_width_mmhg": 46.88277053833008,
+            "coverage": 0.46153846153846156,
+            "target_coverage": 0.5
+          },
+          "0.80": {
+            "half_width_mmhg": 88.85614395141602,
+            "coverage": 0.8846153846153846,
+            "target_coverage": 0.8
+          },
+          "0.90": {
+            "half_width_mmhg": 96.69982147216797,
+            "coverage": 0.9230769230769231,
+            "target_coverage": 0.9
+          }
+        }
+      }
+    },
+    "sensor_only": {
+      "sbp_rmse": 33.69576741899773,
+      "dbp_rmse": 23.06432992121311,
+      "sbp_mae": 28.958339397723858,
+      "dbp_mae": 18.887722602257362,
+      "map_rmse": 25.78595688573128,
+      "pp_rmse": 17.517909685327822,
+      "mean_rmse": 28.38004867010542,
+      "sbp_rmse_ci95": [
+        28.605013553894906,
+        38.5694418449117
+      ],
+      "theta_mae": {
+        "R": 0.19676217952599892,
+        "C": 0.0638390200642439,
+        "HR": 2.1326412787804236,
+        "SV": 15.429160631619967
+      },
+      "hr_rmse": 2.880855019727084,
+      "bp_calibration": {
+        "SBP": {
+          "0.50": {
+            "half_width_mmhg": 36.81818389892578,
+            "coverage": 0.7115384615384616,
+            "target_coverage": 0.5
+          },
+          "0.80": {
+            "half_width_mmhg": 56.573707580566406,
+            "coverage": 0.8461538461538461,
+            "target_coverage": 0.8
+          },
+          "0.90": {
+            "half_width_mmhg": 66.52252960205078,
+            "coverage": 1.0,
+            "target_coverage": 0.9
+          }
+        },
+        "DBP": {
+          "0.50": {
+            "half_width_mmhg": 24.195056915283203,
+            "coverage": 0.7115384615384616,
+            "target_coverage": 0.5
+          },
+          "0.80": {
+            "half_width_mmhg": 36.57759094238281,
+            "coverage": 0.9038461538461539,
+            "target_coverage": 0.8
+          },
+          "0.90": {
+            "half_width_mmhg": 46.63337707519531,
+            "coverage": 0.9423076923076923,
+            "target_coverage": 0.9
+          }
+        }
+      }
+    },
+    "prior_only": {
+      "sbp_rmse": 41.267884586566964,
+      "dbp_rmse": 37.160251368704344,
+      "sbp_mae": 34.01323186434232,
+      "dbp_mae": 32.246582104609566,
+      "map_rmse": 36.6723324636444,
+      "pp_rmse": 25.40355249334353,
+      "mean_rmse": 39.21406797763565,
+      "sbp_rmse_ci95": [
+        34.34632167330774,
+        48.51327738690061
+      ],
+      "theta_mae": {
+        "R": 0.5623620742788682,
+        "C": 0.36688657620778453,
+        "HR": 3.1295623045701246,
+        "SV": 20.556637910696175
+      },
+      "hr_rmse": 3.896779078309153,
+      "bp_calibration": {
+        "SBP": {
+          "0.50": {
+            "half_width_mmhg": 44.96531677246094,
+            "coverage": 0.6730769230769231,
+            "target_coverage": 0.5
+          },
+          "0.80": {
+            "half_width_mmhg": 66.9776611328125,
+            "coverage": 0.8846153846153846,
+            "target_coverage": 0.8
+          },
+          "0.90": {
+            "half_width_mmhg": 73.28884887695312,
+            "coverage": 0.9230769230769231,
+            "target_coverage": 0.9
+          }
+        },
+        "DBP": {
+          "0.50": {
+            "half_width_mmhg": 39.867618560791016,
+            "coverage": 0.75,
+            "target_coverage": 0.5
+          },
+          "0.80": {
+            "half_width_mmhg": 64.80600643157959,
+            "coverage": 0.9230769230769231,
+            "target_coverage": 0.8
+          },
+          "0.90": {
+            "half_width_mmhg": 75.33894348144531,
+            "coverage": 0.9807692307692307,
+            "target_coverage": 0.9
+          }
+        }
+      }
+    },
+    "bayesian_fusion": {
+      "sbp_rmse": 26.305923395323095,
+      "dbp_rmse": 24.30142303673545,
+      "sbp_mae": 19.689639018132137,
+      "dbp_mae": 18.77237716087928,
+      "map_rmse": 23.76821642124149,
+      "pp_rmse": 16.355529583602138,
+      "mean_rmse": 25.303673216029274,
+      "sbp_rmse_ci95": [
+        20.918976281814846,
+        31.22239573770023
+      ],
+      "theta_mae": {
+        "R": 0.36341711177123626,
+        "C": 0.14735568394095822,
+        "HR": 1.6490708040377495,
+        "SV": 13.257385355134602
+      },
+      "hr_rmse": 2.131808395638923,
+      "bp_calibration": {
+        "SBP": {
+          "0.50": {
+            "half_width_mmhg": 32.64002990722656,
+            "coverage": 0.7307692307692307,
+            "target_coverage": 0.5
+          },
+          "0.80": {
+            "half_width_mmhg": 59.98199462890625,
+            "coverage": 1.0,
+            "target_coverage": 0.8
+          },
+          "0.90": {
+            "half_width_mmhg": 71.03437805175781,
+            "coverage": 1.0,
+            "target_coverage": 0.9
+          }
+        },
+        "DBP": {
+          "0.50": {
+            "half_width_mmhg": 26.355445861816406,
+            "coverage": 0.7115384615384616,
+            "target_coverage": 0.5
+          },
+          "0.80": {
+            "half_width_mmhg": 46.26220703125,
+            "coverage": 0.9230769230769231,
+            "target_coverage": 0.8
+          },
+          "0.90": {
+            "half_width_mmhg": 65.48521041870117,
+            "coverage": 1.0,
+            "target_coverage": 0.9
+          }
+        }
+      }
+    },
+    "prior_aware_net": {
+      "sbp_rmse": 19.072064834521665,
+      "dbp_rmse": 15.718325163181394,
+      "sbp_mae": 15.254118259136494,
+      "dbp_mae": 12.835947696979229,
+      "map_rmse": 16.428559908233616,
+      "pp_rmse": 8.501387136239128,
+      "mean_rmse": 17.39519499885153,
+      "sbp_rmse_ci95": [
+        15.859602384787285,
+        22.15385043987989
+      ],
+      "theta_mae": {
+        "R": 0.18623492637505898,
+        "C": 0.06551310935845742,
+        "HR": 2.1438055772047777,
+        "SV": 10.609566835256723
+      },
+      "hr_rmse": 2.6322955271715993,
+      "bp_calibration": {
+        "SBP": {
+          "0.50": {
+            "half_width_mmhg": 11.573318481445312,
+            "coverage": 0.4423076923076923,
+            "target_coverage": 0.5
+          },
+          "0.80": {
+            "half_width_mmhg": 26.4263916015625,
+            "coverage": 0.7884615384615384,
+            "target_coverage": 0.8
+          },
+          "0.90": {
+            "half_width_mmhg": 37.94646453857422,
+            "coverage": 1.0,
+            "target_coverage": 0.9
+          }
+        },
+        "DBP": {
+          "0.50": {
+            "half_width_mmhg": 8.252220153808594,
+            "coverage": 0.4423076923076923,
+            "target_coverage": 0.5
+          },
+          "0.80": {
+            "half_width_mmhg": 20.87700653076172,
+            "coverage": 0.7884615384615384,
+            "target_coverage": 0.8
+          },
+          "0.90": {
+            "half_width_mmhg": 26.86492919921875,
+            "coverage": 0.8846153846153846,
+            "target_coverage": 0.9
+          }
+        }
+      }
+    }
+  },
+  "notes": [
+    "Priors come from the real compile_ehr_record/build_ehr_prior path",
+    "on noisy measured BP/HR, NOT oracle-plus-noise.",
+    "Pressures use the exact numerical solver; the phi_M surrogate is",
+    "not used for evaluation.",
+    "sensor_only is retrained on the cohort; sensor_mimic_only is the",
+    "untouched MIMIC checkpoint and quantifies the domain shift.",
+    "Synthetic physiology only; no clinical claim."
+  ]
+}

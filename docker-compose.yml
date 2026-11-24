@@ -1,0 +1,160 @@
+name: cardiotwin
+
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    ports:
+      - "5432:5432"
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-cardiotwin}
+      POSTGRES_USER: ${POSTGRES_USER:-cardiotwin}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-cardiotwin-dev-password}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-cardiotwin} -d ${POSTGRES_DB:-cardiotwin}"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  minio:
+    # Pin a MinIO release before production; `latest` is for local demos only.
+    image: minio/minio:latest
+    restart: unless-stopped
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-cardiotwin}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-cardiotwin-dev-password}
+    volumes:
+      - minio-data:/data
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+
+  minio-init:
+    image: minio/mc:latest
+    depends_on:
+      - minio
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-cardiotwin}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-cardiotwin-dev-password}
+      OBJECT_STORE_BUCKET: ${OBJECT_STORE_BUCKET:-cardiotwin}
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        until mc alias set local http://minio:9000 "$$MINIO_ROOT_USER" "$$MINIO_ROOT_PASSWORD"; do
+          sleep 2
+        done
+        mc mb --ignore-existing "local/$$OBJECT_STORE_BUCKET"
+        mc anonymous set none "local/$$OBJECT_STORE_BUCKET"
+
+  migrate:
+    image: ${DOCKER_IMAGE:-cardiotwin-api}:${IMAGE_TAG:-local}
+    build:
+      context: .
+      target: runtime
+      additional_contexts:
+        wheelhouse: ${WHEELHOUSE_DIR:-./wheelhouse}
+    command: ["alembic", "upgrade", "head"]
+    restart: "no"
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: ${DATABASE_URL:-postgresql+psycopg://cardiotwin:cardiotwin-dev-password@db:5432/cardiotwin}
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+
+  api:
+    image: ${DOCKER_IMAGE:-cardiotwin-api}:${IMAGE_TAG:-local}
+    build:
+      context: .
+      target: runtime
+      additional_contexts:
+        wheelhouse: ${WHEELHOUSE_DIR:-./wheelhouse}
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+      minio-init:
+        condition: service_completed_successfully
+    environment:
+      CARDIOTWIN_API_KEY: ${CARDIOTWIN_API_KEY:-}
+      CARDIOTWIN_AUTH_REQUIRED: ${CARDIOTWIN_AUTH_REQUIRED:-true}
+      CARDIOTWIN_JWT_SECRET: ${CARDIOTWIN_JWT_SECRET:-change-me-dev-only}
+      CARDIOTWIN_JWT_ISSUER: ${CARDIOTWIN_JWT_ISSUER:-cardiotwin}
+      CARDIOTWIN_JWT_AUDIENCE: ${CARDIOTWIN_JWT_AUDIENCE:-cardiotwin-api}
+      CARDIOTWIN_RAW_PACKET_RETENTION_DAYS: ${CARDIOTWIN_RAW_PACKET_RETENTION_DAYS:-30}
+      CARDIOTWIN_RAW_PACKET_ENCRYPTION_KEY: ${CARDIOTWIN_RAW_PACKET_ENCRYPTION_KEY:-}
+      CARDIOTWIN_MODEL_DIR: /models
+      CARDIOTWIN_EASYOCR_MODEL_DIR: /opt/easyocr
+      CARDIOTWIN_MAX_UPLOAD_MB: ${CARDIOTWIN_MAX_UPLOAD_MB:-20}
+      CARDIOTWIN_CORS_ORIGINS: ${CARDIOTWIN_CORS_ORIGINS:-}
+      DATABASE_URL: ${DATABASE_URL:-postgresql+psycopg://cardiotwin:cardiotwin-dev-password@db:5432/cardiotwin}
+      OBJECT_STORE_ENDPOINT: ${OBJECT_STORE_ENDPOINT:-http://minio:9000}
+      OBJECT_STORE_BUCKET: ${OBJECT_STORE_BUCKET:-cardiotwin}
+      OBJECT_STORE_ACCESS_KEY: ${MINIO_ROOT_USER:-cardiotwin}
+      OBJECT_STORE_SECRET_KEY: ${MINIO_ROOT_PASSWORD:-cardiotwin-dev-password}
+      OLLAMA_ENABLED: ${OLLAMA_ENABLED:-false}
+      OLLAMA_REQUIRED: ${OLLAMA_REQUIRED:-false}
+      OLLAMA_URL: ${OLLAMA_URL:-http://ollama:11434}
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen2.5:3b}
+      OLLAMA_TIMEOUT_S: ${OLLAMA_TIMEOUT_S:-10}
+      # Bundled Ollama is reached over the internal Compose network. Keep this
+      # false when OLLAMA_URL points outside the local trusted network.
+      OLLAMA_ALLOW_REMOTE: ${OLLAMA_ALLOW_REMOTE:-true}
+    volumes:
+      - ./models:/models:ro
+    ports:
+      - "8000:8000"
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/live', timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      start_period: 90s
+      retries: 5
+
+  ollama:
+    profiles: ["ollama"]
+    image: ollama/ollama:latest
+    restart: unless-stopped
+    volumes:
+      - ollama-data:/root/.ollama
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+
+  ollama-init:
+    profiles: ["ollama"]
+    image: ollama/ollama:latest
+    depends_on:
+      ollama:
+        condition: service_healthy
+    environment:
+      OLLAMA_HOST: http://ollama:11434
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen2.5:3b}
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - ollama pull "$$OLLAMA_MODEL"
+
+volumes:
+  pgdata:
+  minio-data:
+  ollama-data:
