@@ -50,6 +50,10 @@ env/
 /easyocr_models/*
 !/easyocr_models/.gitkeep
 
+# --- Documentation and offline files ---------------------------------------
+/docs/
+/files_not_in_use/
+
 # --- Generated data, datasets, and model artifacts --------------------------
 /models/
 /artifacts/
@@ -82,19 +86,12 @@ env/
 *.parquet
 *.feather
 
-# Existing intentionally tracked serving artifacts and their metrics remain.
+# Serving artifacts required by deployment/artifact_manifest.json
 !deploy_feature_stats.npz
 !cardiosynx.ckpt
 !backbone_features_best.ckpt
 !phi_M_norm_stats.npz
 !phi_M_surrogate.ckpt
-!prior_aware_synthetic.ckpt
-!prior_aware_cohort.ckpt
-!sensor_cohort.ckpt
-!prior_aware_synthetic_metrics.json
-!prior_aware_cohort_metrics.json
-!prior_aware_cohort_manifest.json
-!gate_g_report.json
 
 # --- Raw sensor and patient-derived data ------------------------------------
 # Real binary packets, raw ECG/PPG recordings, OCR output, and waveform dumps
