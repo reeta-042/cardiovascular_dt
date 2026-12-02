@@ -86,6 +86,13 @@ For a remote artifact source, add `url` fields to the manifest or set
 EasyOCR weights are preloaded at image build time (set `PRELOAD_EASYOCR=0` to
 skip during development).
 
+Sensor-observation uncertainty calibration also requires
+`cardiotwin_population_data/val_features.npz` and `synthetic_wave_features.npz`.
+They are excluded from the image and Git; Compose mounts only these two files
+read-only into the API and test containers. Keep them available locally before
+running Docker tests, and provide equivalent protected read-only mounts in
+deployments that enable sensor observation.
+
 ## Container tests
 
 ```bash

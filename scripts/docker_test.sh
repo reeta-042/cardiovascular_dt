@@ -14,6 +14,15 @@ cleanup() {
 trap cleanup EXIT
 
 cd "$ROOT"
+for calibration_file in \
+    "$ROOT/cardiotwin_population_data/val_features.npz" \
+    "$ROOT/synthetic_wave_features.npz"; do
+    if [ ! -f "$calibration_file" ]; then
+        echo "Missing sensor calibration input: $calibration_file" >&2
+        exit 1
+    fi
+done
+
 "$ROOT/scripts/stage_models.sh"
 
 "${COMPOSE[@]}" --profile test --profile smoke build api test smoke

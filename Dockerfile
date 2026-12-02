@@ -98,7 +98,9 @@ COPY --chown=cardiotwin:cardiotwin twin/ ./twin/
 COPY --chown=cardiotwin:cardiotwin docker/entrypoint.sh /usr/local/bin/entrypoint.sh
 RUN python -c "import app.persistence_models; import deployment.config" \
     && chmod 0755 /usr/local/bin/entrypoint.sh \
-    && mkdir -p /models \
+    && mkdir -p /models /app/cardiotwin_population_data \
+    && touch /app/cardiotwin_population_data/val_features.npz \
+             /app/synthetic_wave_features.npz \
     && chown cardiotwin:cardiotwin /models
 
 USER cardiotwin

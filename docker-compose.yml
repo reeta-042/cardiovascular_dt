@@ -96,6 +96,7 @@ services:
       CARDIOTWIN_RAW_PACKET_RETENTION_DAYS: ${CARDIOTWIN_RAW_PACKET_RETENTION_DAYS:-30}
       CARDIOTWIN_RAW_PACKET_ENCRYPTION_KEY: ${CARDIOTWIN_RAW_PACKET_ENCRYPTION_KEY:-}
       CARDIOTWIN_MODEL_DIR: /models
+      CARDIOTWIN_DATA_DIR: /app
       CARDIOTWIN_EASYOCR_MODEL_DIR: /opt/easyocr
       CARDIOTWIN_MAX_UPLOAD_MB: ${CARDIOTWIN_MAX_UPLOAD_MB:-20}
       CARDIOTWIN_CORS_ORIGINS: ${CARDIOTWIN_CORS_ORIGINS:-}
@@ -114,6 +115,8 @@ services:
       OLLAMA_ALLOW_REMOTE: ${OLLAMA_ALLOW_REMOTE:-true}
     volumes:
       - ./models:/models:ro
+      - ./cardiotwin_population_data/val_features.npz:/app/cardiotwin_population_data/val_features.npz:ro
+      - ./synthetic_wave_features.npz:/app/synthetic_wave_features.npz:ro
     ports:
       - "8000:8000"
     read_only: true
