@@ -19,7 +19,7 @@ ENV PATH=/opt/venv/bin:$PATH
 
 WORKDIR /build
 COPY requirements.lock .
-# Optional local wheelhouse (Compose additional context `wheelhouse`).
+# The named `wheelhouse` build context must be provided by Compose/build scripts.
 # When it contains wheels, install offline; otherwise fall back to PyPI.
 COPY --from=wheelhouse . /wheelhouse/
 RUN if ls /wheelhouse/*.whl >/dev/null 2>&1; then \
@@ -43,6 +43,7 @@ LABEL org.opencontainers.image.title="cardiotwin-api" \
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
     PATH=/opt/venv/bin:$PATH \
+    PYTHONPATH=/app \
     PIP_DEFAULT_TIMEOUT=180 \
     PIP_RETRIES=10 \
     CARDIOTWIN_MODEL_DIR=/models \
@@ -85,19 +86,18 @@ WORKDIR /app
 COPY --chown=cardiotwin:cardiotwin requirements.lock ./
 COPY --chown=cardiotwin:cardiotwin alembic.ini ./
 COPY --chown=cardiotwin:cardiotwin migrations ./migrations
-COPY --chown=cardiotwin:cardiotwin \
-        agents \
-        app \
-        deployment \
-        ehr \
-        fusion \
-        physiology \
-        sensor \
-        training \
-        twin \
-        ./
+COPY --chown=cardiotwin:cardiotwin agents/ ./agents/
+COPY --chown=cardiotwin:cardiotwin app/ ./app/
+COPY --chown=cardiotwin:cardiotwin deployment/ ./deployment/
+COPY --chown=cardiotwin:cardiotwin ehr/ ./ehr/
+COPY --chown=cardiotwin:cardiotwin fusion/ ./fusion/
+COPY --chown=cardiotwin:cardiotwin physiology/ ./physiology/
+COPY --chown=cardiotwin:cardiotwin sensor/ ./sensor/
+COPY --chown=cardiotwin:cardiotwin training/ ./training/
+COPY --chown=cardiotwin:cardiotwin twin/ ./twin/
 COPY --chown=cardiotwin:cardiotwin docker/entrypoint.sh /usr/local/bin/entrypoint.sh
-RUN chmod 0755 /usr/local/bin/entrypoint.sh \
+RUN python -c "import app.persistence_models; import deployment.config" \
+    && chmod 0755 /usr/local/bin/entrypoint.sh \
     && mkdir -p /models \
     && chown cardiotwin:cardiotwin /models
 

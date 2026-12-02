@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Optional
+
 from fastapi import APIRouter, Depends, Query
 
 from app.security.principal import Principal, get_principal
@@ -135,9 +137,9 @@ def revoke_link_code(hospital_id: str, code_id: str,
 
 @router.get("/{hospital_id}/triage", response_model=PatientTriageResponse)
 def triage(hospital_id: str,
-           doctor_id: str | None = Query(default=None),
+           doctor_id: Optional[str] = Query(default=None),
            assigned_to_me: bool = Query(default=False),
-           risk_category: str | None = Query(default=None),
+           risk_category: Optional[str] = Query(default=None),
            alert_only: bool = Query(default=False),
            limit: int = Query(default=50, ge=1, le=200),
            offset: int = Query(default=0, ge=0),

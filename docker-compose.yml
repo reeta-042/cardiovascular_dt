@@ -20,7 +20,7 @@ services:
 
   minio:
     # Pin a MinIO release before production; `latest` is for local demos only.
-    image: minio/minio:latest
+    image: pgsty/minio:latest
     restart: unless-stopped
     command: server /data --console-address ":9001"
     environment:
@@ -33,7 +33,7 @@ services:
       - "9001:9001"
 
   minio-init:
-    image: minio/mc:latest
+    image: pgsty/mc:latest
     depends_on:
       - minio
     environment:
@@ -62,6 +62,7 @@ services:
       db:
         condition: service_healthy
     environment:
+      PYTHONPATH: "/app"
       DATABASE_URL: ${DATABASE_URL:-postgresql+psycopg://cardiotwin:cardiotwin-dev-password@db:5432/cardiotwin}
     read_only: true
     tmpfs:

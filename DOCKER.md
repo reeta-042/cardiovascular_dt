@@ -131,6 +131,10 @@ PUSH_STAGING=1     # also push :staging
 PLATFORM=linux/amd64
 ```
 
+The Dockerfile uses a named `wheelhouse` build context. Compose and the build
+scripts provide `./wheelhouse` by default; set `WHEELHOUSE_DIR` to use another
+directory. The directory can be empty to allow package installation from PyPI.
+
 Log in first with a Docker Hub access token:
 
 ```bash
