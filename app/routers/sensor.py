@@ -117,6 +117,7 @@ def _upload_response(row: Dict[str, Any],
         "encryption": row.get("encryption_mode"),
         "expires_at": row.get("retention_expires_at"),
         "reason": result.get("raw_retention_reason"),
+        "error": result.get("raw_retention_error"),
     }
     return {
         "upload_id": row["upload_id"],
@@ -233,6 +234,7 @@ def _process_packet(data: bytes, meta: Dict[str, Any],
         raw_requested=packet.metadata.raw_retention_requested)
     validation = dict(base["validation_result"])
     validation["raw_retention_reason"] = raw.get("reason")
+    validation["raw_retention_error"] = raw.get("error")
     updated = uploads.update_upload(
         upload_id, status="processed", processed_at=observation["timestamp"],
         quality=observation["quality"],

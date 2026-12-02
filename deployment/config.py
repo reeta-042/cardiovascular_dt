@@ -94,7 +94,7 @@ class Settings:
     object_store_use_ssl: bool = field(
         default_factory=lambda: _bool("OBJECT_STORE_USE_SSL", False))
     object_store_sse: str = field(
-        default_factory=lambda: os.environ.get("OBJECT_STORE_SSE", "AES256"))
+        default_factory=lambda: os.environ.get("OBJECT_STORE_SSE", ""))
     raw_packet_retention_days: int = field(
         default_factory=lambda: _int("CARDIOTWIN_RAW_PACKET_RETENTION_DAYS", 30))
     raw_packet_encryption_key: Optional[str] = field(

@@ -105,6 +105,7 @@ services:
       OBJECT_STORE_BUCKET: ${OBJECT_STORE_BUCKET:-cardiotwin}
       OBJECT_STORE_ACCESS_KEY: ${MINIO_ROOT_USER:-cardiotwin}
       OBJECT_STORE_SECRET_KEY: ${MINIO_ROOT_PASSWORD:-cardiotwin-dev-password}
+      OBJECT_STORE_SSE: ${OBJECT_STORE_SSE:-}
       OLLAMA_ENABLED: ${OLLAMA_ENABLED:-false}
       OLLAMA_REQUIRED: ${OLLAMA_REQUIRED:-false}
       OLLAMA_URL: ${OLLAMA_URL:-http://ollama:11434}

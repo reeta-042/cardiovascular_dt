@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import unittest
 import uuid
+from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
@@ -260,6 +261,21 @@ class ApiTests(unittest.TestCase):
         self.assertFalse(retention["stored"])
         self.assertIn(retention["reason"],
                       {"object_store_not_configured", "not_requested"})
+
+    @patch("app.routers.sensor.raw_store.maybe_store_raw",
+           return_value={"stored": False, "reason": "object_store_error",
+                         "error": "ClientError"})
+    def test_raw_retention_error_type_is_reported(self, _store_raw):
+        self._ensure_patient(PATIENT)
+        r = self.client.post(
+            "/sensor/uploads",
+            content=self._packet(seed=8,
+                                 flags=int(PacketFlag.RAW_RETENTION_REQUESTED)),
+            headers={"content-type": "application/octet-stream"})
+        self.assertEqual(r.status_code, 202)
+        self.assertEqual(r.json()["raw_retention"]["reason"],
+                         "object_store_error")
+        self.assertEqual(r.json()["raw_retention"]["error"], "ClientError")
 
     def test_fusion_contract(self):
         self._ensure_patient("fusion-patient")

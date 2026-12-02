@@ -63,7 +63,10 @@ With `DATABASE_URL` configured, readiness also checks that the schema exists.
 Optional Ollama and object-storage failures are reported as degraded but do
 not block readiness. Set `CARDIOTWIN_RAW_PACKET_ENCRYPTION_KEY` before allowing
 raw retention; the MinIO bucket is private and raw packets are encrypted before
-upload.
+upload. Server-side object-store encryption is disabled by default because raw
+packets already use client-side AES-GCM encryption and local MinIO is not
+configured with KMS. Set `OBJECT_STORE_SSE` only when the target storage service
+supports the selected server-side encryption mode.
 
 Run migrations manually against another database:
 
