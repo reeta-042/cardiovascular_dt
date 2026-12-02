@@ -7,6 +7,7 @@ fusion/prediction/analysis, and optional live Ollama/SLM responses.
 
 from __future__ import annotations
 
+import json
 import os
 import sys
 import time
@@ -190,6 +191,33 @@ def _check_assistant(client: httpx.Client, headers: Dict[str, str],
             f"expected deterministic fallback, got source={source!r}: "
             f"{simulated}")
 
+    promoted = _require(
+        client.post(
+            f"/patients/{patient_id}/what-if/{simulated['scenario_id']}/promote",
+            headers=headers,
+            json={
+                "share_with_patient": True,
+                "share_with_cardiologist": True,
+                "clinician_notes": "Docker smoke verification note",
+            },
+        ),
+        200,
+        "assistant/what-if-promote",
+    )
+    if not promoted.get("promoted_to_patient") or not promoted.get("promoted_to_cardiologist"):
+        raise RuntimeError(f"what-if promote response invalid: {promoted}")
+
+    promoted_list = _require(
+        client.get(f"/patients/{patient_id}/what-if/promoted", headers=headers),
+        200,
+        "assistant/what-if-promoted",
+    )
+    if not isinstance(promoted_list, list) or not any(
+        item.get("scenario_id") == simulated["scenario_id"]
+        for item in promoted_list
+    ):
+        raise RuntimeError(f"promoted scenario missing from list: {promoted_list}")
+
     unsupported = _require(
         client.post("/assistant/messages", headers=headers,
                     json={"patient_id": patient_id,
@@ -205,6 +233,83 @@ def _check_assistant(client: httpx.Client, headers: Dict[str, str],
         200, "assistant/reset")
     if reset.get("type") != "reset":
         raise RuntimeError(f"reset response invalid: {reset}")
+
+
+def _check_clinical_and_telemetry(
+    client: httpx.Client,
+    headers: Dict[str, str],
+    hospital_id: str,
+    patient_id: str,
+) -> None:
+    link_code = _require(
+        client.post(
+            f"/hospitals/{hospital_id}/link-codes",
+            headers=headers,
+            json={"max_uses": 1, "ttl_days": 7},
+        ),
+        201,
+        "hospitals/link-codes/create",
+    )
+    if not link_code.get("code"):
+        raise RuntimeError(f"link-code creation returned no code: {link_code}")
+    codes = _require(
+        client.get(f"/hospitals/{hospital_id}/link-codes", headers=headers),
+        200,
+        "hospitals/link-codes/list",
+    )
+    if not any(item.get("code_id") == link_code["code_id"] for item in codes):
+        raise RuntimeError(f"created link code missing from list: {codes}")
+
+    triage = _require(
+        client.get(f"/hospitals/{hospital_id}/triage", headers=headers),
+        200,
+        "hospitals/triage",
+    )
+    if not any(item.get("patient_id") == patient_id for item in triage.get("patients", [])):
+        raise RuntimeError(f"patient missing from hospital triage: {triage}")
+
+    trends = _require(
+        client.get(
+            f"/patients/{patient_id}/vitals/trends?window=7d&resolution=daily",
+            headers=headers,
+        ),
+        200,
+        "patients/vitals/trends",
+    )
+    if trends.get("patient_id") != patient_id:
+        raise RuntimeError(f"vitals trends mismatch: {trends}")
+
+    dossier = _require(
+        client.get(f"/patients/{patient_id}/cardiologist-dossier", headers=headers),
+        200,
+        "patients/cardiologist-dossier",
+    )
+    if dossier.get("patient_id") != patient_id or "hemodynamics" not in dossier:
+        raise RuntimeError(f"cardiologist dossier invalid: {dossier}")
+
+    # Verify live Uvicorn WebSocket telemetry pub/sub relay.
+    from websockets.sync.client import connect as ws_connect
+
+    token = headers["Authorization"].split(" ", 1)[1]
+    ws_base = API_URL.replace("https://", "wss://", 1).replace("http://", "ws://", 1).rstrip("/")
+    sub_url = f"{ws_base}/ws/telemetry/{patient_id}?token={token}&role=subscriber"
+    pub_url = f"{ws_base}/ws/telemetry/{patient_id}?token={token}&role=publisher"
+
+    with ws_connect(sub_url, open_timeout=10) as sub_ws:
+        sub_conn = json.loads(sub_ws.recv(timeout=10))
+        if sub_conn.get("type") != "connected" or sub_conn.get("role") != "subscriber":
+            raise RuntimeError(f"unexpected ws subscriber handshake: {sub_conn}")
+        with ws_connect(pub_url, open_timeout=10) as pub_ws:
+            pub_conn = json.loads(pub_ws.recv(timeout=10))
+            if pub_conn.get("type") != "connected" or pub_conn.get("role") != "publisher":
+                raise RuntimeError(f"unexpected ws publisher handshake: {pub_conn}")
+            pub_ws.send(json.dumps({"type": "telemetry", "hr": 74.0, "sbp": 122.0}))
+            ack = json.loads(pub_ws.recv(timeout=10))
+            if ack.get("type") != "ack" or ack.get("subscribers_reached", 0) < 1:
+                raise RuntimeError(f"ws publisher ack failed: {ack}")
+            relayed = json.loads(sub_ws.recv(timeout=10))
+            if relayed.get("hr") != 74.0:
+                raise RuntimeError(f"ws subscriber received unexpected payload: {relayed}")
 
 
 def main() -> int:
@@ -315,6 +420,7 @@ def main() -> int:
             raise RuntimeError(f"analysis patient mismatch: {analysis}")
 
         _check_assistant(client, headers, patient_id)
+        _check_clinical_and_telemetry(client, headers, hospital_id, patient_id)
 
         if CORS_ORIGIN:
             preflight = client.options("/health", headers={
