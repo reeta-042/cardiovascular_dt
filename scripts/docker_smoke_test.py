@@ -92,10 +92,10 @@ def _register(client: httpx.Client, suffix: str) -> tuple[Dict[str, str], str]:
 
 
 def _create_patient(client: httpx.Client, headers: Dict[str, str],
-                    hospital_id: str, suffix: str) -> str:
+                    hospital_id: str) -> str:
     patient = _require(
         client.post(f"/hospitals/{hospital_id}/patients", headers=headers,
-                    json={"patient_id": f"docker-smoke-{suffix}",
+                    json={"patient_id": str(uuid.uuid4()),
                           "full_name": "Docker Smoke Patient",
                           "consent_status": "granted",
                           "retention_policy": "raw_30d"}), 201,
@@ -232,7 +232,7 @@ def main() -> int:
                 f"expected optional Ollama to be disabled: {ollama_status}")
 
         headers, hospital_id = _register(client, suffix)
-        patient_id = _create_patient(client, headers, hospital_id, suffix)
+        patient_id = _create_patient(client, headers, hospital_id)
         device_id = _register_device(client, headers, hospital_id, patient_id)
 
         denied = client.post("/ehr/records", json={
