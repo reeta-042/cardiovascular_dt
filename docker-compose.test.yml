@@ -11,12 +11,7 @@ services:
         wheelhouse: ${WHEELHOUSE_DIR:-./wheelhouse}
     environment:
       CARDIOTWIN_MODEL_DIR: /models
-      CARDIOTWIN_DATA_DIR: /app
       CARDIOTWIN_API_KEY: ""
-    volumes:
-      - ./models:/models:ro
-      - ./cardiotwin_population_data/val_features.npz:/app/cardiotwin_population_data/val_features.npz:ro
-      - ./synthetic_wave_features.npz:/app/synthetic_wave_features.npz:ro
     read_only: true
     tmpfs:
       - /tmp

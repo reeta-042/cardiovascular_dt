@@ -52,6 +52,12 @@ docs
 *.pt
 *.pth
 *.safetensors
+# Serving artifacts verified and copied into the runtime image.
+!backbone_features_best.ckpt
+!cardiosynx.ckpt
+!deploy_feature_stats.npz
+!phi_M_surrogate.ckpt
+!phi_M_norm_stats.npz
 # Staged EasyOCR weights used by the image preload step
 !easyocr_models/*.pth
 

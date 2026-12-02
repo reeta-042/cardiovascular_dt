@@ -83,6 +83,9 @@ RUN mkdir -p /opt/easyocr \
     && chown -R cardiotwin:cardiotwin /opt/easyocr
 
 WORKDIR /app
+COPY --chown=cardiotwin:cardiotwin \
+    backbone_features_best.ckpt cardiosynx.ckpt deploy_feature_stats.npz \
+    phi_M_surrogate.ckpt phi_M_norm_stats.npz /models/
 COPY --chown=cardiotwin:cardiotwin requirements.lock ./
 COPY --chown=cardiotwin:cardiotwin alembic.ini ./
 COPY --chown=cardiotwin:cardiotwin migrations ./migrations
@@ -96,11 +99,12 @@ COPY --chown=cardiotwin:cardiotwin sensor/ ./sensor/
 COPY --chown=cardiotwin:cardiotwin training/ ./training/
 COPY --chown=cardiotwin:cardiotwin twin/ ./twin/
 COPY --chown=cardiotwin:cardiotwin docker/entrypoint.sh /usr/local/bin/entrypoint.sh
-RUN python -c "import app.persistence_models; import deployment.config" \
+RUN python -m deployment.artifact_fetch \
+        --manifest /app/deployment/artifact_manifest.json \
+        --destination /models --check \
+    && python -c "import app.persistence_models; import deployment.config" \
     && chmod 0755 /usr/local/bin/entrypoint.sh \
-    && mkdir -p /models /app/cardiotwin_population_data \
-    && touch /app/cardiotwin_population_data/val_features.npz \
-             /app/synthetic_wave_features.npz \
+    && mkdir -p /models \
     && chown cardiotwin:cardiotwin /models
 
 USER cardiotwin

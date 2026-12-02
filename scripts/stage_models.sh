@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Stage tracked serving artifacts into a local model directory for Compose.
+# Stage and verify tracked serving artifacts in a local model directory.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"

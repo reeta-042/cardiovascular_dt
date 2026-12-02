@@ -7,7 +7,7 @@ CardioTwin API.
 
 - Docker Engine with Compose v2
 - A Docker Hub account and access token for publishing
-- Model artifacts staged locally (the image does not bake them in)
+- Tracked serving model artifacts available for the image build
 
 ## Local stack
 
@@ -76,11 +76,12 @@ DATABASE_URL=postgresql+psycopg://user:pass@host:5432/cardiotwin alembic upgrade
 
 ## Model artifacts
 
-Artifacts are mounted from `./models` at `/models` and verified against
-`deployment/artifact_manifest.json`.
+Serving artifacts are copied into the image at `/models` and checksum-verified
+during the build against `deployment/artifact_manifest.json`. They are not
+mounted from the host at runtime.
 
 ```bash
-./scripts/stage_models.sh          # copy tracked artifacts into ./models
+./scripts/stage_models.sh          # stage and verify artifacts locally
 python -m deployment.artifact_fetch --check
 ```
 
@@ -89,12 +90,13 @@ For a remote artifact source, add `url` fields to the manifest or set
 EasyOCR weights are preloaded at image build time (set `PRELOAD_EASYOCR=0` to
 skip during development).
 
-Sensor-observation uncertainty calibration also requires
-`cardiotwin_population_data/val_features.npz` and `synthetic_wave_features.npz`.
-They are excluded from the image and Git; Compose mounts only these two files
-read-only into the API and test containers. Keep them available locally before
-running Docker tests, and provide equivalent protected read-only mounts in
-deployments that enable sensor observation.
+Sensor-observation uncertainty variances are precomputed in
+`twin/sensor_observation.py`; inference does not require the calibration
+datasets. `cardiotwin_population_data/val_features.npz` and
+`synthetic_wave_features.npz` are used for offline calibration/model checks
+only, not for running the API or Docker tests. If the serving checkpoint is
+updated, rerun the sensor-observation calibration tests and update the
+precomputed variances.
 
 ## Container tests
 

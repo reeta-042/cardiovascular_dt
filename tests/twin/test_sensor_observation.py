@@ -11,6 +11,7 @@ measured against real, measured heart rates.
 import os
 import sys
 import unittest
+from unittest.mock import patch
 
 import numpy as np
 
@@ -75,6 +76,11 @@ class TestCalibration(unittest.TestCase):
         for axis in AXES:
             self.assertEqual(again[axis], self.var[axis])
         self.assertEqual(calibrated_variances(), self.var)
+
+    def test_runtime_variances_do_not_load_calibration_datasets(self):
+        with patch("twin.sensor_observation.np.load",
+                   side_effect=AssertionError("runtime attempted to load data")):
+            self.assertEqual(calibrated_variances(), self.var)
 
     def test_hr_variance_comes_from_the_real_split(self):
         """Documented split of sources: HR = real validation residuals,

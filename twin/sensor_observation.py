@@ -66,6 +66,15 @@ MIN_SIGMA_FRAC = 0.02
 AXES = ("R", "C", "HR", "SV")
 _SPANS = THETA_BOUNDS[:, 1] - THETA_BOUNDS[:, 0]
 
+# Precomputed with calibrate() using the serving checkpoint. The source
+# datasets are for offline calibration and tests, not runtime inference.
+_DEPLOYED_VARIANCES = {
+    "HR": 25.030862177540062,
+    "R": 0.13966007632858454,
+    "C": 0.055797755970080506,
+    "SV": 1260.1630243060347,
+}
+
 _CACHE: Dict[str, Any] = {}
 
 
@@ -110,12 +119,12 @@ def _feature_stats() -> Tuple[np.ndarray, np.ndarray]:
 
 
 def calibrate() -> Dict[str, float]:
-    """Residual variance per theta axis, measured on the data in this repo.
+    """Offline residual variance calculation per theta axis.
 
     HR uses the real validation split (measured heart rate as truth);
     R/C/SV use synthetic waveforms (the only theta ground truth available).
-    Returns {axis: variance}. Recomputed on every call -- cheap enough, and
-    it doubles as the gate-1/gate-4 calibration check.
+    This supports model-development checks; serving uses the precomputed
+    `_DEPLOYED_VARIANCES` and does not load either dataset.
     """
     def theta_residuals(feature_file: str, truth_key: str) -> np.ndarray:
         data = np.load(feature_file)
@@ -144,15 +153,12 @@ def calibrate() -> Dict[str, float]:
         # never below MIN_SIGMA_FRAC of the axis span
         floor = (MIN_SIGMA_FRAC * _SPANS[AXES.index(axis)]) ** 2
         variances[axis] = max(var, floor)
-    _CACHE["variances"] = variances
     return dict(variances)
 
 
 def calibrated_variances() -> Dict[str, float]:
-    """Cached `calibrate()` result."""
-    if "variances" not in _CACHE:
-        calibrate()
-    return dict(_CACHE["variances"])
+    """Precomputed uncertainty variances used during runtime inference."""
+    return dict(_DEPLOYED_VARIANCES)
 
 
 def observation_covariance(strength: float = 1.0,
