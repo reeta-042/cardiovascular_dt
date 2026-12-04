@@ -522,6 +522,8 @@ def build_cardiologist_dossier(principal: Principal,
             )
             raw_text = client.generate(prompt) if hasattr(client, "generate") else None
             if raw_text:
+                from app.services.claim_verifier import fact_numbers_from_text
+
                 ok, _ = verify_numeric_claims(raw_text, {
                     "baseline": {"pressures": pressures},
                     "hemodynamics": hemodynamics,
@@ -530,6 +532,7 @@ def build_cardiologist_dossier(principal: Principal,
                     "ptt_dynamics": ptt_dynamics,
                     "ehr_correlates": ehr_correlates,
                     "promoted_scenarios": promoted_scenarios,
+                    "narrative_numbers": fact_numbers_from_text(narrative),
                 })
                 if ok:
                     narrative = raw_text

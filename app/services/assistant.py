@@ -326,6 +326,22 @@ def _ollama_client() -> Any:
     return _api_client()
 
 
+def _compact_branch(branch: Dict[str, Any]) -> Dict[str, Any]:
+    if not isinstance(branch, dict):
+        return {}
+    out = {
+        k: branch[k]
+        for k in ("theta_names", "theta_mean", "pressures")
+        if k in branch
+    }
+    report = branch.get("report")
+    if isinstance(report, dict):
+        for key in ("summary", "clinical"):
+            if key in report:
+                out[key] = report[key]
+    return out
+
+
 def _agent_one_payload(result: Dict[str, Any]) -> Dict[str, Any]:
     applied = {
         str(item.get("parameter")): {
@@ -338,8 +354,8 @@ def _agent_one_payload(result: Dict[str, Any]) -> Dict[str, Any]:
     }
     return {
         "hypothetical": True,
-        "baseline": result.get("baseline", {}),
-        "scenario": result.get("scenario", {}),
+        "baseline": _compact_branch(result.get("baseline", {})),
+        "scenario": _compact_branch(result.get("scenario", {})),
         "applied_changes": applied,
         "requested_targets": result.get("requested_targets", {}),
         "caveats": result.get("warnings", []),

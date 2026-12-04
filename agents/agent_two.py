@@ -189,6 +189,7 @@ class OpenAICompatibleClient(LLMClient):
         )
         self.timeout = float(timeout)
         self._json_schema_unsupported = False
+        self._reasoning_effort_unsupported = False
 
     def _post(self, payload: dict) -> dict:
         req = urllib.request.Request(
@@ -203,6 +204,21 @@ class OpenAICompatibleClient(LLMClient):
         )
         with urllib.request.urlopen(req, timeout=self.timeout) as resp:
             return json.loads(resp.read().decode("utf-8"))
+
+    def _post_with_reasoning_fallback(self, payload: dict) -> dict:
+        body = dict(payload)
+        if ("qwen3" in self.model.lower()
+                and not self._reasoning_effort_unsupported
+                and "reasoning_effort" not in body):
+            body["reasoning_effort"] = "none"
+        try:
+            return self._post(body)
+        except urllib.error.HTTPError as exc:
+            if exc.code == 400 and "reasoning_effort" in body:
+                self._reasoning_effort_unsupported = True
+                body.pop("reasoning_effort", None)
+                return self._post(body)
+            raise
 
     @staticmethod
     def _strip_thinking(text: str) -> str:
@@ -236,7 +252,7 @@ class OpenAICompatibleClient(LLMClient):
                 "model": self.model,
                 "messages": base_messages,
                 "temperature": 0,
-                "max_tokens": 512,
+                "max_tokens": 1024,
                 "response_format": {
                     "type": "json_schema",
                     "json_schema": {
@@ -251,20 +267,21 @@ class OpenAICompatibleClient(LLMClient):
                 "model": self.model,
                 "messages": base_messages,
                 "temperature": 0,
-                "max_tokens": 512,
+                "max_tokens": 1024,
                 "response_format": {"type": "json_object"},
             },
             {
                 "model": self.model,
                 "messages": base_messages,
                 "temperature": 0,
-                "max_tokens": 512,
+                "max_tokens": 1024,
             },
         ])
         last_exc: Exception | None = None
         for idx, payload in enumerate(attempts):
             try:
-                return self._extract_content(self._post(payload))
+                return self._extract_content(
+                    self._post_with_reasoning_fallback(payload))
             except urllib.error.HTTPError as exc:
                 last_exc = exc
                 if exc.code == 400 and idx < len(attempts) - 1:
@@ -285,10 +302,11 @@ class OpenAICompatibleClient(LLMClient):
             "model": self.model,
             "messages": messages,
             "temperature": temperature,
-            "max_tokens": 1024,
+            "max_tokens": 2048,
         }
         try:
-            return self._extract_content(self._post(payload))
+            return self._extract_content(
+                self._post_with_reasoning_fallback(payload))
         except urllib.error.HTTPError as exc:
             raise LLMUnavailable(f"LLM API returned HTTP {exc.code}") from exc
         except (OSError, ValueError, KeyError, TypeError) as exc:

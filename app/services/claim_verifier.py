@@ -29,6 +29,19 @@ def _numbers(value: Any, out: List[float]) -> None:
             _numbers(item, out)
 
 
+def fact_numbers_from_text(text: str) -> List[float]:
+    """Extract numeric tokens already present in deterministic reference text."""
+    out: List[float] = []
+    for match in _NUMBER_RE.finditer(str(text or "")):
+        try:
+            number = float(match.group(0))
+        except ValueError:
+            continue
+        if number == number and abs(number) != float("inf"):
+            out.append(number)
+    return out
+
+
 def fact_numbers(fact_sheet: Any) -> List[float]:
     """Flatten numeric leaves from a JSON-like fact sheet."""
     out: List[float] = []
