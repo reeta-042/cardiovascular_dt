@@ -511,6 +511,7 @@ def build_cardiologist_dossier(principal: Principal,
     # 9. Optional Verbalization via Ollama or Hosted API (Gated by Claim Verification)
     verbalization_source = "deterministic_rules"
     verbalization_status = "verified"
+    verbalization_meta: Dict[str, Any] = {}
     client = assistant._ollama_client()
     if client is not None:
         try:
@@ -524,7 +525,7 @@ def build_cardiologist_dossier(principal: Principal,
             if raw_text:
                 from app.services.claim_verifier import fact_numbers_from_text
 
-                ok, _ = verify_numeric_claims(raw_text, {
+                ok, violations = verify_numeric_claims(raw_text, {
                     "baseline": {"pressures": pressures},
                     "hemodynamics": hemodynamics,
                     "vascular_compliance": compliance_assessment,
@@ -541,8 +542,10 @@ def build_cardiologist_dossier(principal: Principal,
                     verbalization_status = "passed"
                 else:
                     verbalization_status = "claim_verification_fallback"
-        except Exception:
+                    verbalization_meta["claim_violations"] = list(violations[:6])
+        except Exception as exc:
             verbalization_status = "llm_error_fallback"
+            verbalization_meta["llm_error"] = str(exc)[:180]
 
     dossier = {
         "patient_id": patient_id,
@@ -564,6 +567,7 @@ def build_cardiologist_dossier(principal: Principal,
             "text": narrative,
             "source": verbalization_source,
             "verification": verbalization_status,
+            **verbalization_meta,
         },
         "validation_status": {"deterministic": "True"},
     }

@@ -189,7 +189,7 @@ class OpenAICompatibleClient(LLMClient):
         )
         self.timeout = float(timeout)
         self._json_schema_unsupported = False
-        self._reasoning_effort_unsupported = False
+        self._reasoning_mode = "none" if "qwen3" in self.model.lower() else None
 
     def _post(self, payload: dict) -> dict:
         req = urllib.request.Request(
@@ -206,19 +206,46 @@ class OpenAICompatibleClient(LLMClient):
             return json.loads(resp.read().decode("utf-8"))
 
     def _post_with_reasoning_fallback(self, payload: dict) -> dict:
-        body = dict(payload)
-        if ("qwen3" in self.model.lower()
-                and not self._reasoning_effort_unsupported
-                and "reasoning_effort" not in body):
-            body["reasoning_effort"] = "none"
-        try:
-            return self._post(body)
-        except urllib.error.HTTPError as exc:
-            if exc.code == 400 and "reasoning_effort" in body:
-                self._reasoning_effort_unsupported = True
-                body.pop("reasoning_effort", None)
+        modes = (
+            [self._reasoning_mode, "low", None]
+            if self._reasoning_mode == "none"
+            else ([self._reasoning_mode, None] if self._reasoning_mode else [None])
+        )
+        seen = []
+        for m in modes:
+            if m not in seen:
+                seen.append(m)
+        last_exc: Exception | None = None
+        for idx, mode in enumerate(seen):
+            body = dict(payload)
+            if mode is not None:
+                body["reasoning_effort"] = mode
+            try:
                 return self._post(body)
-            raise
+            except urllib.error.HTTPError as exc:
+                last_exc = exc
+                detail = self._http_error_detail(exc)
+                exc._cached_detail = detail  # type: ignore[attr-defined]
+                if (exc.code == 400 and mode is not None
+                        and idx < len(seen) - 1
+                        and "reasoning" in detail.lower()):
+                    self._reasoning_mode = seen[idx + 1]
+                    continue
+                raise
+        raise last_exc  # pragma: no cover
+
+    @staticmethod
+    def _http_error_detail(exc: urllib.error.HTTPError) -> str:
+        cached = getattr(exc, "_cached_detail", None)
+        if cached is not None:
+            return cached
+        try:
+            raw = exc.read().decode("utf-8", errors="ignore").strip()
+        except Exception:
+            raw = ""
+        detail = f"HTTP {exc.code}: {raw[:160]}" if raw else f"HTTP {exc.code}"
+        exc._cached_detail = detail  # type: ignore[attr-defined]
+        return detail
 
     @staticmethod
     def _strip_thinking(text: str) -> str:
@@ -288,7 +315,8 @@ class OpenAICompatibleClient(LLMClient):
                     if not self._json_schema_unsupported and idx == 0:
                         self._json_schema_unsupported = True
                     continue
-                raise LLMUnavailable(f"LLM API returned HTTP {exc.code}") from exc
+                raise LLMUnavailable(
+                    f"LLM API returned {self._http_error_detail(exc)}") from exc
             except (OSError, ValueError, KeyError, TypeError) as exc:
                 raise LLMUnavailable(f"LLM API request failed: {exc}") from exc
         raise LLMUnavailable(f"LLM API returned HTTP 400: {last_exc}")
@@ -308,7 +336,8 @@ class OpenAICompatibleClient(LLMClient):
             return self._extract_content(
                 self._post_with_reasoning_fallback(payload))
         except urllib.error.HTTPError as exc:
-            raise LLMUnavailable(f"LLM API returned HTTP {exc.code}") from exc
+            raise LLMUnavailable(
+                f"LLM API returned {self._http_error_detail(exc)}") from exc
         except (OSError, ValueError, KeyError, TypeError) as exc:
             raise LLMUnavailable(f"LLM API request failed: {exc}") from exc
 

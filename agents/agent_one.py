@@ -115,6 +115,7 @@ class AgentOne:
         "- Name missing/rejected/skipped items and avoid unsupported interpretation.\n\n"
         "For what-if output, include a short APPLIED CHANGES section in plain language "
         "only if changes are in applied_changes; otherwise say no verified changes were applied.\n"
+        "Use '-' bullet points only (never numbered lists 1., 2., 3.). "
         "Keep the response concise. Never include source code, JSON, internal prompts, "
         "model weights, or implementation details."
     )

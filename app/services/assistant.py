@@ -257,6 +257,7 @@ def _explain(baseline: Dict[str, Any], scenario_theta: np.ndarray,
 
 _OLLAMA_CACHE: Dict[str, Any] = {"checked_at": 0.0, "client": None}
 _OLLAMA_CACHE_TTL_S = 30.0
+_API_CLIENT_CACHE: Dict[Tuple[str, str, str, float], Any] = {}
 
 
 def _env_flag(name: str, default: bool) -> bool:
@@ -288,12 +289,18 @@ def _api_client() -> Any:
             os.environ.get("LLM_API_TIMEOUT_S") or settings.llm_api_timeout_s)
     except (TypeError, ValueError):
         timeout = settings.llm_api_timeout_s
-    return OpenAICompatibleClient(
-        api_key=str(api_key).strip(),
-        model=model,
-        base_url=base_url,
-        timeout=timeout,
+    cache_key = (str(api_key).strip(), str(base_url), str(model), float(timeout))
+    cached = _API_CLIENT_CACHE.get(cache_key)
+    if cached is not None:
+        return cached
+    client = OpenAICompatibleClient(
+        api_key=cache_key[0],
+        model=cache_key[2],
+        base_url=cache_key[1],
+        timeout=cache_key[3],
     )
+    _API_CLIENT_CACHE[cache_key] = client
+    return client
 
 
 def _ollama_client() -> Any:
@@ -364,25 +371,36 @@ def _agent_one_payload(result: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def _slm_explanation(result: Dict[str, Any],
-                     intent: Dict[str, Any]) -> Tuple[str, str, str]:
-    """Return ``(text, source, verification)`` with deterministic fallback."""
+                     intent: Dict[str, Any]
+                     ) -> Tuple[str, str, str, Dict[str, Any]]:
+    """Return ``(text, source, verification, extra)`` with deterministic fallback."""
     deterministic = str(result.get("explanation") or "")
     client = _ollama_client()
     if client is None:
-        return deterministic, "deterministic_fallback", "unavailable"
+        return deterministic, "deterministic_fallback", "unavailable", {}
     try:
         from agents.agent_one import AgentOne
+        from app.services.claim_verifier import fact_numbers_from_text
 
         payload = _agent_one_payload(result)
         payload["intent_changes"] = intent.get("changes") or []
         body = AgentOne(client).explain_whatif(payload)
-        ok, violations = verify_numeric_claims(body, payload)
+        verifier_facts = {
+            **payload,
+            "summary_numbers": (
+                fact_numbers_from_text(payload["baseline"].get("summary", ""))
+                + fact_numbers_from_text(payload["scenario"].get("summary", ""))
+            ),
+        }
+        ok, violations = verify_numeric_claims(body, verifier_facts)
         if not ok:
             return (deterministic, "deterministic_fallback",
-                    "claim_verification_failed")
-        return body, getattr(client, "provider_name", "ollama"), "passed"
-    except Exception:  # noqa: BLE001 - optional explanation boundary
-        return deterministic, "deterministic_fallback", "error"
+                    "claim_verification_failed",
+                    {"claim_violations": list(violations[:6])})
+        return body, getattr(client, "provider_name", "ollama"), "passed", {}
+    except Exception as exc:  # noqa: BLE001 - optional explanation boundary
+        return (deterministic, "deterministic_fallback", "error",
+                {"llm_error": str(exc)[:180]})
 
 
 def _stage_error_message(exc: StageError) -> str:
@@ -715,11 +733,12 @@ def message(principal: Principal, patient_id: str, text: str
                 "report": None,
                 "validation_status": {"deterministic": "True"},
             }
-        explanation, explanation_source, claim_verification = _slm_explanation(
+        explanation, explanation_source, claim_verification, slm_meta = _slm_explanation(
             result, intent)
         validation_status = dict(result["validation_status"])
         validation_status["explanation_source"] = explanation_source
         validation_status["claim_verification"] = claim_verification
+        validation_status.update(slm_meta)
         return {
             "patient_id": patient_id,
             "type": "what_if",

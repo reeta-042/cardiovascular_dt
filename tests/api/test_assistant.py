@@ -13,6 +13,7 @@ from unittest.mock import patch
 from fastapi.testclient import TestClient
 
 from app.main import app
+from app.security.rate_limit import reset_rate_limits
 from app.store import store
 
 STATIC = {"sbp": 148.0, "dbp": 94.0, "heart_rate": 78.0, "age": 61.0,
@@ -47,6 +48,9 @@ class AssistantApiTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.client = TestClient(app)
+
+    def setUp(self):
+        reset_rate_limits()
 
     def _setup(self):
         suffix = uuid.uuid4().hex[:12]
