@@ -508,34 +508,38 @@ def build_cardiologist_dossier(principal: Principal,
         promoted_scenarios=promoted_scenarios,
     )
 
-    # 9. Optional Verbalization via Ollama (Gated by Claim Verification)
+    # 9. Optional Verbalization via Ollama or Hosted API (Gated by Claim Verification)
     verbalization_source = "deterministic_rules"
     verbalization_status = "verified"
-    if settings.ollama_enabled:
-        client = assistant._ollama_client()
-        if client is not None:
-            try:
-                from agents.agent_one import AgentOne
-                # Verbalize consult note
-                prompt = (
-                    "You are a cardiologist writing an expert formal consultation summary note. "
-                    "You MUST strictly use only the following verified facts without inventing any numbers:\n"
-                    f"{narrative}"
-                )
-                raw_text = client.generate(prompt) if hasattr(client, "generate") else None
-                if raw_text:
-                    ok, _ = verify_numeric_claims(raw_text, {
-                        "baseline": {"pressures": pressures},
-                        "hemodynamics": hemodynamics,
-                    })
-                    if ok:
-                        narrative = raw_text
-                        verbalization_source = "ollama"
-                        verbalization_status = "passed"
-                    else:
-                        verbalization_status = "claim_verification_fallback"
-            except Exception:
-                verbalization_status = "ollama_error_fallback"
+    client = assistant._ollama_client()
+    if client is not None:
+        try:
+            # Verbalize consult note
+            prompt = (
+                "You are a cardiologist writing an expert formal consultation summary note. "
+                "You MUST strictly use only the following verified facts without inventing any numbers:\n"
+                f"{narrative}"
+            )
+            raw_text = client.generate(prompt) if hasattr(client, "generate") else None
+            if raw_text:
+                ok, _ = verify_numeric_claims(raw_text, {
+                    "baseline": {"pressures": pressures},
+                    "hemodynamics": hemodynamics,
+                    "vascular_compliance": compliance_assessment,
+                    "diurnal_dynamics": diurnal_dynamics,
+                    "ptt_dynamics": ptt_dynamics,
+                    "ehr_correlates": ehr_correlates,
+                    "promoted_scenarios": promoted_scenarios,
+                })
+                if ok:
+                    narrative = raw_text
+                    verbalization_source = getattr(
+                        client, "provider_name", "ollama")
+                    verbalization_status = "passed"
+                else:
+                    verbalization_status = "claim_verification_fallback"
+        except Exception:
+            verbalization_status = "llm_error_fallback"
 
     dossier = {
         "patient_id": patient_id,

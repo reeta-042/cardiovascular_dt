@@ -36,6 +36,20 @@
       "sha256": "82cf7a1c6686c3a5fad78b81ad68d3a910524cd08660d0e53eb288ad8de5c73c",
       "required": false,
       "validation_status": "deterministic"
+    },
+    {
+      "name": "sensor_weights",
+      "filename": "backbone_weights.npz",
+      "sha256": "5da513d077f6abfedeecf8fa6a15dea78166795d7e99cdc2d16bc582eeb3f5e4",
+      "required": false,
+      "validation_status": "research_only"
+    },
+    {
+      "name": "cardiosynx_weights",
+      "filename": "cardiosynx_weights.npz",
+      "sha256": "23f1713e2a64e5a0ceaa77d3c0b8193bfd247c6a6c15788df2957805b3198e70",
+      "required": false,
+      "validation_status": "synthetic_only"
     }
   ]
 }

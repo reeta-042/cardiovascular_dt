@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import io
 import json
+import os
 import unittest
+import urllib.error
 import uuid
 from unittest.mock import patch
 
@@ -272,6 +275,106 @@ class AssistantApiTests(unittest.TestCase):
         promote_entries = [e for e in audit_res.json()["entries"] if e["kind"] == "assistant_scenario_promote"]
         self.assertTrue(promote_entries)
         self.assertEqual(promote_entries[0]["payload"]["scenario_id"], scenario_id)
+
+    def test_hosted_api_fallback_used_when_ollama_disabled_and_recovers_on_error(self):
+        headers, patient_id = self._setup()
+
+        class _FakeHttpResponse:
+            def __init__(self, body: dict):
+                self._raw = json.dumps(body).encode("utf-8")
+
+            def read(self):
+                return self._raw
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+        # 1. Success path: OLLAMA_ENABLED=false + LLM_API_KEY configured ->
+        #    AgentTwo routes intent via OpenAICompatibleClient (with 400
+        #    json_schema fallback) and AgentOne explains with claim verification.
+        seen_endpoints = []
+        replies = [
+            urllib.error.HTTPError(
+                "https://api.example/v1/chat/completions", 400,
+                "json_schema unsupported", {}, io.BytesIO(b"")),
+            _FakeHttpResponse({
+                "choices": [{"message": {"content": "<think>reasoning step 999</think>\n" + json.dumps({
+                    "action": "what_if",
+                    "changes": [
+                        {"parameter": "sbp", "mode": "set", "value": 132},
+                        {"parameter": "dbp", "mode": "set", "value": 86},
+                    ],
+                })}}],
+            }),
+            _FakeHttpResponse({
+                "choices": [{"message": {"content": (
+                    "<think>internal check 999</think>\n"
+                    "PATIENT SUMMARY:\nScenario summary.\n"
+                    "CLINICIAN NOTE:\nHypothetical check passed."
+                )}}],
+            }),
+        ]
+
+        def _fake_urlopen(req, timeout=15):
+            seen_endpoints.append((
+                req.full_url,
+                req.get_header("Authorization"),
+                req.get_header("User-agent"),
+            ))
+            nxt = replies.pop(0)
+            if isinstance(nxt, Exception):
+                raise nxt
+            return nxt
+
+        with patch.dict(os.environ, {
+            "OLLAMA_ENABLED": "false",
+            "LLM_API_ENABLED": "true",
+            "GROQ_API_KEY": "test-qwen-key",
+            "LLM_API_URL": "https://api.groq.com/openai/v1",
+            "LLM_API_MODEL": "qwen/qwen3.8-27b",
+        }):
+            with patch("urllib.request.urlopen", side_effect=_fake_urlopen):
+                resp = self.client.post(
+                    "/assistant/messages", headers=headers,
+                    json={"patient_id": patient_id,
+                          "text": "what if my blood pressure were 132/86?"})
+        self.assertEqual(resp.status_code, 200, resp.text)
+        body = resp.json()
+        self.assertEqual(body["type"], "what_if")
+        self.assertEqual(body["validation_status"]["explanation_source"], "llm_api")
+        self.assertEqual(body["validation_status"]["claim_verification"], "passed")
+        self.assertNotIn("<think>", body["text"])
+        self.assertEqual(len(seen_endpoints), 3)
+        self.assertTrue(all(
+            url == "https://api.groq.com/openai/v1/chat/completions"
+            and auth == "Bearer test-qwen-key"
+            and ua == "CardioTwin/1.0"
+            for url, auth, ua in seen_endpoints
+        ))
+
+        # 2. Failure path: API key configured, upstream API returns error ->
+        #    falls back cleanly to deterministic response with HTTP 200.
+        with patch.dict(os.environ, {
+            "OLLAMA_ENABLED": "false",
+            "LLM_API_ENABLED": "true",
+            "LLM_API_KEY": "test-qwen-key",
+        }):
+            with patch("urllib.request.urlopen",
+                       side_effect=urllib.error.URLError("upstream timeout")):
+                fallback_resp = self.client.post(
+                    "/assistant/messages", headers=headers,
+                    json={"patient_id": patient_id,
+                          "text": "what if my blood pressure were 130/84?"})
+        self.assertEqual(fallback_resp.status_code, 200, fallback_resp.text)
+        fbody = fallback_resp.json()
+        self.assertEqual(fbody["type"], "what_if")
+        self.assertEqual(
+            fbody["validation_status"]["explanation_source"],
+            "deterministic_fallback")
+        self.assertEqual(fbody["validation_status"]["claim_verification"], "error")
 
 
 if __name__ == "__main__":

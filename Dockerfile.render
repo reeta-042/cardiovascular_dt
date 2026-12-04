@@ -1,0 +1,52 @@
+# Slim Render 512 MB runtime image (pure-NumPy MLP inference, no MindSpore/EasyOCR/PyTorch)
+FROM python:3.9-slim-bookworm
+
+ENV PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1 \
+    PIP_NO_CACHE_DIR=1 \
+    PYTHONPATH=/app \
+    CARDIOTWIN_MODEL_DIR=/models \
+    CARDIOTWIN_SLIM_MODE=true \
+    CARDIOTWIN_INFERENCE_BACKEND=numpy \
+    CARDIOTWIN_MAX_UPLOAD_MB=5 \
+    OLLAMA_ENABLED=false \
+    HOME=/tmp/cardiotwin
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        ca-certificates \
+        curl \
+        tini \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN groupadd -r cardiotwin \
+    && useradd -r -g cardiotwin -M -d /app -s /sbin/nologin cardiotwin
+
+WORKDIR /app
+COPY requirements-render.txt .
+RUN pip install -r requirements-render.txt
+
+COPY --chown=cardiotwin:cardiotwin \
+    backbone_weights.npz cardiosynx_weights.npz deploy_feature_stats.npz /models/
+COPY --chown=cardiotwin:cardiotwin alembic.ini ./
+COPY --chown=cardiotwin:cardiotwin migrations ./migrations
+COPY --chown=cardiotwin:cardiotwin agents/ ./agents/
+COPY --chown=cardiotwin:cardiotwin app/ ./app/
+COPY --chown=cardiotwin:cardiotwin deployment/ ./deployment/
+COPY --chown=cardiotwin:cardiotwin ehr/ ./ehr/
+COPY --chown=cardiotwin:cardiotwin fusion/ ./fusion/
+COPY --chown=cardiotwin:cardiotwin physiology/ ./physiology/
+COPY --chown=cardiotwin:cardiotwin sensor/ ./sensor/
+COPY --chown=cardiotwin:cardiotwin training/__init__.py training/features.py ./training/
+COPY --chown=cardiotwin:cardiotwin twin/ ./twin/
+COPY --chown=cardiotwin:cardiotwin docker/entrypoint.sh /usr/local/bin/entrypoint.sh
+
+RUN python -c "import app.main; import deployment.health; assert deployment.health.readiness_status()['ready']" \
+    && chmod 0755 /usr/local/bin/entrypoint.sh \
+    && chown -R cardiotwin:cardiotwin /models
+
+USER cardiotwin
+EXPOSE 8000
+
+ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/entrypoint.sh"]
+CMD ["sh", "-c", "uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8000} --workers 1 --proxy-headers --forwarded-allow-ips=*"]

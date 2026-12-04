@@ -29,7 +29,9 @@ def _engine_kwargs(url: str) -> dict:
 def configure(database_url: str) -> Engine:
     """Create (or reuse) the process-wide engine for `database_url`."""
     global _engine, _session_factory, _database_url
-    if database_url.startswith("postgresql://"):
+    if database_url.startswith("postgres://"):
+        database_url = "postgresql+psycopg://" + database_url[len("postgres://"):]
+    elif database_url.startswith("postgresql://"):
         database_url = "postgresql+psycopg://" + database_url[len("postgresql://"):]
     if _engine is not None and _database_url == database_url:
         return _engine

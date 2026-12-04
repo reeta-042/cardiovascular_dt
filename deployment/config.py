@@ -114,6 +114,24 @@ class Settings:
         default_factory=lambda: _float("OLLAMA_TIMEOUT_S", 10.0))
     ollama_allow_remote: bool = field(
         default_factory=lambda: _bool("OLLAMA_ALLOW_REMOTE", False))
+    llm_api_enabled: bool = field(
+        default_factory=lambda: _bool("LLM_API_ENABLED", True))
+    llm_api_key: Optional[str] = field(
+        default_factory=lambda: (
+            os.environ.get("LLM_API_KEY")
+            or os.environ.get("GROQ_API_KEY")
+            or os.environ.get("QWEN_API_KEY")
+            or os.environ.get("OPENAI_API_KEY")
+            or None))
+    llm_api_url: str = field(
+        default_factory=lambda: os.environ.get(
+            "LLM_API_URL",
+            "https://api.groq.com/openai/v1"))
+    llm_api_model: str = field(
+        default_factory=lambda: os.environ.get(
+            "LLM_API_MODEL", "qwen/qwen3.8-27b"))
+    llm_api_timeout_s: float = field(
+        default_factory=lambda: _float("LLM_API_TIMEOUT_S", 15.0))
     jwt_secret: str = field(default_factory=_jwt_secret)
     jwt_secret_configured: bool = field(
         default_factory=lambda: bool(os.environ.get("CARDIOTWIN_JWT_SECRET")))
@@ -153,6 +171,8 @@ class Settings:
     root_dir: Path = ROOT
     sensor_checkpoint: Path = field(
         default_factory=lambda: _model_path("backbone_features_best.ckpt"))
+    sensor_weights_npz: Path = field(
+        default_factory=lambda: _model_path("backbone_weights.npz"))
     phi_checkpoint: Path = field(
         default_factory=lambda: _model_path("phi_M_surrogate.ckpt"))
     phi_norm_stats: Path = field(
@@ -161,6 +181,10 @@ class Settings:
         default_factory=lambda: _model_path("deploy_feature_stats.npz"))
     cardiosynx_checkpoint: Path = field(
         default_factory=lambda: _model_path("cardiosynx.ckpt"))
+    cardiosynx_weights_npz: Path = field(
+        default_factory=lambda: _model_path("cardiosynx_weights.npz"))
+    slim_mode: bool = field(
+        default_factory=lambda: _bool("CARDIOTWIN_SLIM_MODE", False))
     prognosis_model: Path = field(default_factory=_prognosis_path)
 
     @property
@@ -196,6 +220,11 @@ class Settings:
                 "enabled": self.ollama_enabled,
                 "required": self.ollama_required,
                 "model": self.ollama_model,
+            },
+            "llm_api": {
+                "enabled": bool(self.llm_api_enabled and self.llm_api_key),
+                "configured": bool(self.llm_api_key),
+                "model": self.llm_api_model,
             },
             "model_dir": str(self.model_dir),
             "easyocr_model_dir": (

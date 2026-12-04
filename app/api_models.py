@@ -92,6 +92,7 @@ class PredictRequest(FusionRequest):
 
 class HealthResponse(BaseModel):
     status: str
+    mode: str = "full"
     api: Dict[str, Any]
     components: Dict[str, Dict[str, Any]]
     artifacts: Dict[str, Dict[str, Any]]

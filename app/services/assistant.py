@@ -6,6 +6,7 @@ in ``assistant_scenarios`` only, never as EHR/sensor/fusion/twin events.
 
 from __future__ import annotations
 
+import os
 import re
 import time
 import uuid
@@ -258,30 +259,71 @@ _OLLAMA_CACHE: Dict[str, Any] = {"checked_at": 0.0, "client": None}
 _OLLAMA_CACHE_TTL_S = 30.0
 
 
-def _ollama_client() -> Any:
-    """Return a cached Ollama client only when the configured model exists."""
-    if not settings.ollama_enabled:
-        return None
-    now = time.monotonic()
-    checked_at = float(_OLLAMA_CACHE.get("checked_at") or 0.0)
-    if now - checked_at < _OLLAMA_CACHE_TTL_S:
-        return _OLLAMA_CACHE.get("client")
-    try:
-        from agents.agent_two import OllamaClient
+def _env_flag(name: str, default: bool) -> bool:
+    raw = os.environ.get(name)
+    if raw is None:
+        return default
+    return raw.strip().lower() in ("1", "true", "yes", "on")
 
-        client = OllamaClient(
-            base_url=settings.ollama_url,
-            model=settings.ollama_model,
-            timeout=settings.ollama_timeout_s,
-            allow_remote=settings.ollama_allow_remote,
-        )
-        available = client.has_model()
-    except Exception:  # noqa: BLE001 - optional dependency boundary
-        client = None
-        available = False
-    _OLLAMA_CACHE["checked_at"] = now
-    _OLLAMA_CACHE["client"] = client if available else None
-    return _OLLAMA_CACHE["client"]
+
+def _api_client() -> Any:
+    """Return a hosted OpenAI-compatible client (e.g. Qwen) when configured."""
+    if not _env_flag("LLM_API_ENABLED", settings.llm_api_enabled):
+        return None
+    api_key = (
+        os.environ.get("LLM_API_KEY")
+        or os.environ.get("GROQ_API_KEY")
+        or os.environ.get("QWEN_API_KEY")
+        or os.environ.get("OPENAI_API_KEY")
+        or settings.llm_api_key
+    )
+    if not api_key or not str(api_key).strip():
+        return None
+    from agents.agent_two import OpenAICompatibleClient
+
+    base_url = os.environ.get("LLM_API_URL") or settings.llm_api_url
+    model = os.environ.get("LLM_API_MODEL") or settings.llm_api_model
+    try:
+        timeout = float(
+            os.environ.get("LLM_API_TIMEOUT_S") or settings.llm_api_timeout_s)
+    except (TypeError, ValueError):
+        timeout = settings.llm_api_timeout_s
+    return OpenAICompatibleClient(
+        api_key=str(api_key).strip(),
+        model=model,
+        base_url=base_url,
+        timeout=timeout,
+    )
+
+
+def _ollama_client() -> Any:
+    """Return Ollama when enabled & reachable, else the hosted API client."""
+    if _env_flag("OLLAMA_ENABLED", settings.ollama_enabled):
+        now = time.monotonic()
+        checked_at = float(_OLLAMA_CACHE.get("checked_at") or 0.0)
+        if now - checked_at < _OLLAMA_CACHE_TTL_S:
+            cached = _OLLAMA_CACHE.get("client")
+            if cached is not None:
+                return cached
+        else:
+            try:
+                from agents.agent_two import OllamaClient
+
+                client = OllamaClient(
+                    base_url=settings.ollama_url,
+                    model=settings.ollama_model,
+                    timeout=settings.ollama_timeout_s,
+                    allow_remote=settings.ollama_allow_remote,
+                )
+                available = client.has_model()
+            except Exception:  # noqa: BLE001 - optional dependency boundary
+                client = None
+                available = False
+            _OLLAMA_CACHE["checked_at"] = now
+            _OLLAMA_CACHE["client"] = client if available else None
+            if _OLLAMA_CACHE["client"] is not None:
+                return _OLLAMA_CACHE["client"]
+    return _api_client()
 
 
 def _agent_one_payload(result: Dict[str, Any]) -> Dict[str, Any]:
@@ -322,7 +364,7 @@ def _slm_explanation(result: Dict[str, Any],
         if not ok:
             return (deterministic, "deterministic_fallback",
                     "claim_verification_failed")
-        return body, "ollama", "passed"
+        return body, getattr(client, "provider_name", "ollama"), "passed"
     except Exception:  # noqa: BLE001 - optional explanation boundary
         return deterministic, "deterministic_fallback", "error"
 

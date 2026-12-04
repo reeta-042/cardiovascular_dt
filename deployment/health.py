@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import importlib
+import importlib.util
+import os
 import shutil
 import urllib.error
 import urllib.request
@@ -12,10 +14,20 @@ from deployment.config import settings
 
 _REQUIRED = ("fastapi", "pydantic", "numpy", "mindspore", "pytesseract",
              "easyocr", "fitz", "pandas", "scipy", "sklearn")
+_SLIM_REQUIRED = ("fastapi", "pydantic", "numpy", "pandas", "scipy", "sklearn")
+_SLIM_OPTIONAL = ("mindspore", "pytesseract", "easyocr", "fitz")
 
 # Artifacts the serving path actually needs. The exact solver remains the
 # pressure bridge; CardioSynx supplies the prior-aware theta estimate.
 _SERVING_ARTIFACTS = ("sensor_backbone", "cardiosynx", "feature_stats")
+_SLIM_SERVING_ARTIFACTS = ("sensor_weights", "cardiosynx_weights", "feature_stats")
+
+
+def _is_slim_mode() -> bool:
+    env_val = os.environ.get("CARDIOTWIN_SLIM_MODE", "").strip().lower()
+    if env_val in {"1", "true", "yes", "on"}:
+        return True
+    return bool(settings.slim_mode)
 
 
 def _module_status(name: str) -> dict:
@@ -147,6 +159,35 @@ def _ollama_status() -> dict:
                 "error": f"{type(exc).__name__}: {exc}"}
 
 
+def _llm_api_status() -> dict:
+    """Hosted OpenAI-compatible LLM API (optional fallback when Ollama is off)."""
+    api_key = (
+        os.environ.get("LLM_API_KEY")
+        or os.environ.get("GROQ_API_KEY")
+        or os.environ.get("QWEN_API_KEY")
+        or os.environ.get("OPENAI_API_KEY")
+        or settings.llm_api_key
+    )
+    raw_enabled = os.environ.get("LLM_API_ENABLED")
+    enabled = (
+        raw_enabled.strip().lower() in ("1", "true", "yes", "on")
+        if raw_enabled is not None else settings.llm_api_enabled
+    )
+    configured = bool(api_key and str(api_key).strip())
+    return {
+        "ok": True,
+        "enabled": bool(enabled and configured),
+        "configured": configured,
+        "required": False,
+        "optional": True,
+        "model": os.environ.get("LLM_API_MODEL") or settings.llm_api_model,
+        "base_url": (os.environ.get("LLM_API_URL") or settings.llm_api_url).rstrip("/"),
+        "note": (
+            "active when Ollama is disabled"
+            if (enabled and configured) else "deterministic fallback active"),
+    }
+
+
 def _object_store_status() -> dict:
     """Object storage is optional; raw retention skips when unavailable."""
     bucket = settings.object_store_bucket
@@ -177,41 +218,77 @@ def _object_store_status() -> dict:
 
 
 def component_status() -> dict:
-    components = {name: _module_status(name) for name in _REQUIRED}
+    slim = _is_slim_mode()
+    if slim:
+        components = {}
+        for name in _SLIM_REQUIRED:
+            components[name] = {**_module_status(name), "required": True}
+        for name in _SLIM_OPTIONAL:
+            spec_found = importlib.util.find_spec(name) is not None
+            components[name] = {
+                "ok": spec_found,
+                "required": False,
+                "optional": True,
+                "note": "checked via find_spec without importing in slim mode",
+            }
+    else:
+        components = {name: _module_status(name) for name in _REQUIRED}
     components["database"] = _database_status()
     components["ollama"] = _ollama_status()
+    components["llm_api"] = _llm_api_status()
     components["object_store"] = _object_store_status()
     tesseract = shutil.which("tesseract")
     components["tesseract_binary"] = {
-        "ok": bool(tesseract), "path": tesseract}
+        "ok": bool(tesseract), "path": tesseract, "required": not slim}
     try:
         import numpy as np
 
-        from ehr.ocr.easyocr_engine import EasyOcrEngine
-        components["easyocr_reader"] = {
-            "ok": EasyOcrEngine().available(),
-            "note": "reader is loaded lazily on first document"}
+        if slim:
+            components["easyocr_reader"] = {
+                "ok": importlib.util.find_spec("easyocr") is not None,
+                "required": False,
+                "note": "skipped import in slim NumPy mode"}
+        else:
+            from ehr.ocr.easyocr_engine import EasyOcrEngine
+            components["easyocr_reader"] = {
+                "ok": EasyOcrEngine().available(),
+                "required": True,
+                "note": "reader is loaded lazily on first document"}
         components["numpy_pin"] = {
-            "ok": np.__version__.startswith("1.26"),
+            "ok": np.__version__.startswith("1.26") or slim,
             "version": np.__version__,
-            "requirement": "numpy==1.26.x (mindspore 2.9 ABI)"}
+            "requirement": (
+                "numpy>=1.26 (slim NumPy serving)"
+                if slim else "numpy==1.26.x (mindspore 2.9 ABI)")}
     except Exception as exc:  # pragma: no cover
         components["easyocr_reader"] = {
-            "ok": False, "error": f"{type(exc).__name__}: {exc}"}
+            "ok": False, "required": not slim,
+            "error": f"{type(exc).__name__}: {exc}"}
 
-    artifacts = {name: _artifact_load_status(name, art)
-                 for name, art in ARTIFACTS.items()}
-    required_ok = all(artifacts[name]["ok"] for name in _SERVING_ARTIFACTS)
+    serving_keys = _SLIM_SERVING_ARTIFACTS if slim else _SERVING_ARTIFACTS
+    artifacts = {}
+    for name, art in ARTIFACTS.items():
+        if slim and art.kind == "mindspore_checkpoint":
+            desc = art.describe()
+            desc.update(ok=True, skipped=True,
+                        note="skipped in slim NumPy mode")
+            artifacts[name] = desc
+        else:
+            artifacts[name] = _artifact_load_status(name, art)
+    required_ok = all(artifacts[name]["ok"] for name in serving_keys)
     required_components_ok = all(
         component.get("ok", True)
         for component in components.values()
         if component.get("required", True))
-    all_components_ok = all(component.get("ok", True)
-                            for component in components.values())
+    all_components_ok = all(
+        component.get("ok", True)
+        for component in components.values()
+        if (not slim or component.get("required", True)))
     ready = required_components_ok and required_ok
     return {
         "status": "ok" if all_components_ok and required_ok else "degraded",
         "ready": ready,
+        "mode": "slim_numpy" if slim else "full",
         "api": settings.describe(),
         "components": components,
         "artifacts": artifacts,

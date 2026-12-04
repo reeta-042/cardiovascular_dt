@@ -9,7 +9,9 @@ mkdir -p "$DEST"
 
 for artifact in \
     backbone_features_best.ckpt \
+    backbone_weights.npz \
     cardiosynx.ckpt \
+    cardiosynx_weights.npz \
     deploy_feature_stats.npz \
     phi_M_surrogate.ckpt \
     phi_M_norm_stats.npz; do

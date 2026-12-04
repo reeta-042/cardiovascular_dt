@@ -24,8 +24,10 @@ from twin.sensor_observation import (
     MIN_SIGMA_FRAC,
     N_FEATURES,
     ObservationError,
+    _CACHE,
     calibrate,
     calibrated_variances,
+    features_and_prior_to_theta,
     features_to_theta,
     observe,
     observation_covariance,
@@ -221,6 +223,59 @@ class TestObserve(unittest.TestCase):
         noisy[3] = np.nan
         with self.assertRaises(ObservationError):
             observe(noisy, self.ppg)
+
+
+class TestNumpyBackendAndParity(unittest.TestCase):
+    """Slim pure-NumPy inference vs MindSpore MLP parity."""
+
+    def tearDown(self):
+        _CACHE.clear()
+
+    def test_numpy_backend_runs_without_importing_mindspore(self):
+        data = np.load(os.path.join(ROOT, "cardiotwin_population_data",
+                                    "val_features.npz"))
+        feats = np.asarray(data["features"][:16], dtype=np.float64)
+        prior_mean = np.array([1.2, 1.5, 72.0, 68.0], dtype=np.float64)
+        prior_cov = np.diag([0.2, 0.2, 10.0, 12.0])
+
+        _CACHE.clear()
+        with patch.dict(os.environ, {"CARDIOTWIN_INFERENCE_BACKEND": "numpy"}):
+            with patch.dict(sys.modules, {"mindspore": None}):
+                theta_np = features_to_theta(feats)
+                theta_cs_np = features_and_prior_to_theta(
+                    feats[0], prior_mean, prior_cov, 0.85)
+        self.assertEqual(theta_np.shape, (16, 4))
+        self.assertEqual(theta_cs_np.shape, (4,))
+        self.assertTrue(np.all(theta_np >= THETA_BOUNDS[:, 0]))
+        self.assertTrue(np.all(theta_np <= THETA_BOUNDS[:, 1]))
+        self.assertTrue(np.all(theta_cs_np >= THETA_BOUNDS[:, 0]))
+        self.assertTrue(np.all(theta_cs_np <= THETA_BOUNDS[:, 1]))
+
+    def test_numpy_matches_mindspore_within_float32_tanh_tolerance(self):
+        import importlib.util
+        if importlib.util.find_spec("mindspore") is None:
+            self.skipTest("mindspore not installed in this environment")
+
+        data = np.load(os.path.join(ROOT, "cardiotwin_population_data",
+                                    "val_features.npz"))
+        feats = np.asarray(data["features"][:32], dtype=np.float64)
+        prior_mean = np.array([1.2, 1.5, 72.0, 68.0], dtype=np.float64)
+        prior_cov = np.diag([0.2, 0.2, 10.0, 12.0])
+
+        with patch.dict(os.environ, {"CARDIOTWIN_INFERENCE_BACKEND": "mindspore"}):
+            theta_ms = features_to_theta(feats)
+            theta_cs_ms = features_and_prior_to_theta(
+                feats[0], prior_mean, prior_cov, 0.85)
+
+        with patch.dict(os.environ, {"CARDIOTWIN_INFERENCE_BACKEND": "numpy"}):
+            theta_np = features_to_theta(feats)
+            theta_cs_np = features_and_prior_to_theta(
+                feats[0], prior_mean, prior_cov, 0.85)
+
+        rel_diff = float(np.max(np.abs(theta_ms - theta_np) / _SPANS))
+        rel_diff_cs = float(np.max(np.abs(theta_cs_ms - theta_cs_np) / _SPANS))
+        self.assertLess(rel_diff, 1e-4)
+        self.assertLess(rel_diff_cs, 1e-4)
 
 
 if __name__ == "__main__":

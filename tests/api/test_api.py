@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import unittest
 import uuid
 from unittest.mock import patch
@@ -96,6 +97,39 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(body["status"], "ready")
         self.assertIn("components", body)
         self.assertIn("artifacts", body)
+
+    def test_slim_mode_readiness_passes_and_serves_with_numpy_backend(self):
+        with patch.dict(os.environ, {
+            "CARDIOTWIN_SLIM_MODE": "true",
+            "CARDIOTWIN_INFERENCE_BACKEND": "numpy",
+        }):
+            health = self.client.get("/health")
+            self.assertEqual(health.status_code, 200)
+            hbody = health.json()
+            self.assertEqual(hbody["status"], "ok")
+            self.assertEqual(hbody["mode"], "slim_numpy")
+            self.assertTrue(hbody["artifacts"]["sensor_weights"]["ok"])
+            self.assertTrue(hbody["artifacts"]["cardiosynx_weights"]["ok"])
+            self.assertFalse(hbody["components"]["mindspore"]["required"])
+            self.assertFalse(hbody["components"]["easyocr"]["required"])
+            self.assertFalse(hbody["components"]["pytesseract"]["required"])
+
+            ready = self.client.get("/health/ready")
+            self.assertEqual(ready.status_code, 200)
+            rbody = ready.json()
+            self.assertTrue(rbody["ready"])
+            self.assertEqual(rbody["status"], "ready")
+
+            slim_patient = str(uuid.uuid5(uuid.NAMESPACE_URL,
+                                          "cardiotwin/slim-patient"))
+            self._ensure_patient(slim_patient)
+            rec = self._record(patient_id=slim_patient).json()
+            self.assertEqual(rec["status"], "validated")
+            obs = self.client.post(
+                "/sensor/observe",
+                content=self._packet(patient_id=slim_patient, seed=9),
+                headers={"content-type": "application/octet-stream"})
+            self.assertEqual(obs.status_code, 200)
 
     def test_cors_allows_configured_frontend_origin_only(self):
         original = settings.cors_origins

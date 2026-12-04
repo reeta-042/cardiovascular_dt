@@ -27,8 +27,13 @@ SOURCE_PATHS = (
     "deployment/config.py",
     "scripts/check_ignore_rules.py",
     "Dockerfile",
+    "Dockerfile.render",
     "docker-compose.yml",
+    "render.yaml",
     "requirements.lock",
+    "requirements-render.txt",
+    "backbone_weights.npz",
+    "cardiosynx_weights.npz",
     ".env.example",
 )
 
@@ -50,6 +55,9 @@ IGNORED_PATHS = (
     "raw_uploads/packet.bin",
     "waveforms/ecg.npy",
     "ocr_output/report.txt",
+    ".EasyOCR/model.pth",
+    "easyocr/craft_mlt_25k.pth",
+    "eng.traineddata",
     "captures/real_patient.bin",
 )
 

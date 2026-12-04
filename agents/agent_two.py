@@ -75,6 +75,8 @@ class LLMClient:
 class OllamaClient(LLMClient):
     """Talks to a LOCAL Ollama server over its /api/chat endpoint."""
 
+    provider_name = "ollama"
+
     def __init__(self, model: str = OLLAMA_MODEL, base_url: str = OLLAMA_URL,
                  timeout: float = 120.0, allow_remote: bool = False):
         host = urlparse(base_url).hostname
@@ -162,6 +164,135 @@ class OllamaClient(LLMClient):
             raise LLMUnavailable(
                 f"could not reach Ollama at {self.base_url} ({e}). Is it running? "
                 "Start it with `ollama serve`.") from e
+
+
+class OpenAICompatibleClient(LLMClient):
+    """Talks to a hosted OpenAI-compatible chat/completions API (e.g. Qwen DashScope)."""
+
+    provider_name = "llm_api"
+
+    def __init__(
+        self,
+        api_key: str,
+        model: str = "qwen-plus",
+        base_url: str = "https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
+        timeout: float = 15.0,
+    ):
+        if not api_key or not str(api_key).strip():
+            raise ValueError("LLM_API_KEY must be set for OpenAICompatibleClient")
+        self.api_key = str(api_key).strip()
+        self.model = model
+        cleaned = base_url.rstrip("/")
+        self.endpoint = (
+            cleaned if cleaned.endswith("/chat/completions")
+            else f"{cleaned}/chat/completions"
+        )
+        self.timeout = float(timeout)
+        self._json_schema_unsupported = False
+
+    def _post(self, payload: dict) -> dict:
+        req = urllib.request.Request(
+            self.endpoint,
+            data=json.dumps(payload).encode("utf-8"),
+            headers={
+                "Content-Type": "application/json",
+                "Authorization": f"Bearer {self.api_key}",
+                "User-Agent": "CardioTwin/1.0",
+            },
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+
+    @staticmethod
+    def _strip_thinking(text: str) -> str:
+        # Reasoning models (e.g. Qwen3) may emit <think>...</think> blocks.
+        cleaned = re.sub(r"<think>.*?</think>", "", text, flags=re.DOTALL)
+        return cleaned.strip()
+
+    @classmethod
+    def _extract_content(cls, data: dict) -> str:
+        choices = data.get("choices") or []
+        if not choices:
+            raise ValueError("missing choices in LLM API response")
+        content = (choices[0].get("message") or {}).get("content")
+        if isinstance(content, list):
+            content = "".join(
+                str(part.get("text", ""))
+                for part in content if isinstance(part, dict)
+            )
+        if not isinstance(content, str) or not content.strip():
+            raise ValueError("empty content in LLM API response")
+        stripped = cls._strip_thinking(content)
+        if not stripped:
+            raise ValueError("empty content after stripping thinking tokens")
+        return stripped
+
+    def complete_json(self, system: str, messages: list, schema: dict) -> str:
+        base_messages = [{"role": "system", "content": system}] + list(messages)
+        attempts = []
+        if not self._json_schema_unsupported:
+            attempts.append({
+                "model": self.model,
+                "messages": base_messages,
+                "temperature": 0,
+                "max_tokens": 512,
+                "response_format": {
+                    "type": "json_schema",
+                    "json_schema": {
+                        "name": "cardiotwin_intent",
+                        "strict": False,
+                        "schema": schema,
+                    },
+                },
+            })
+        attempts.extend([
+            {
+                "model": self.model,
+                "messages": base_messages,
+                "temperature": 0,
+                "max_tokens": 512,
+                "response_format": {"type": "json_object"},
+            },
+            {
+                "model": self.model,
+                "messages": base_messages,
+                "temperature": 0,
+                "max_tokens": 512,
+            },
+        ])
+        last_exc: Exception | None = None
+        for idx, payload in enumerate(attempts):
+            try:
+                return self._extract_content(self._post(payload))
+            except urllib.error.HTTPError as exc:
+                last_exc = exc
+                if exc.code == 400 and idx < len(attempts) - 1:
+                    if not self._json_schema_unsupported and idx == 0:
+                        self._json_schema_unsupported = True
+                    continue
+                raise LLMUnavailable(f"LLM API returned HTTP {exc.code}") from exc
+            except (OSError, ValueError, KeyError, TypeError) as exc:
+                raise LLMUnavailable(f"LLM API request failed: {exc}") from exc
+        raise LLMUnavailable(f"LLM API returned HTTP 400: {last_exc}")
+
+    def generate(self, prompt: str, system: str = "", temperature: float = 0.2) -> str:
+        messages = []
+        if system:
+            messages.append({"role": "system", "content": system})
+        messages.append({"role": "user", "content": prompt})
+        payload = {
+            "model": self.model,
+            "messages": messages,
+            "temperature": temperature,
+            "max_tokens": 1024,
+        }
+        try:
+            return self._extract_content(self._post(payload))
+        except urllib.error.HTTPError as exc:
+            raise LLMUnavailable(f"LLM API returned HTTP {exc.code}") from exc
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            raise LLMUnavailable(f"LLM API request failed: {exc}") from exc
 
 
 class ScriptedClient(LLMClient):
@@ -305,7 +436,7 @@ def parse_llm_output(raw) -> tuple[dict | None, str | None]:
     """Returns (intent, None) or (None, reason). Never raises."""
     if not isinstance(raw, str):
         return None, "the reply was not text"
-    text = raw.strip()
+    text = re.sub(r"<think>.*?</think>", "", raw, flags=re.DOTALL).strip()
     if text.startswith("```"):
         text = re.sub(r"^```(?:json)?\s*|\s*```$", "", text).strip()
     try:

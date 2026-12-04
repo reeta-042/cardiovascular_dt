@@ -1,0 +1,41 @@
+# Render Blueprint for CardioTwin API (512 MB Native Python — No Docker required on Render)
+# Pair with a PostgreSQL database (Render Managed Postgres or external Neon/Supabase DATABASE_URL).
+services:
+  - type: web
+    name: cardiotwin-api
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements-render.txt
+    startCommand: alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port $PORT --workers 1 --proxy-headers --forwarded-allow-ips=*
+    healthCheckPath: /health/ready
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.9.20
+      - key: CARDIOTWIN_SLIM_MODE
+        value: "true"
+      - key: CARDIOTWIN_INFERENCE_BACKEND
+        value: numpy
+      - key: CARDIOTWIN_MODEL_DIR
+        value: .
+      - key: CARDIOTWIN_AUTH_REQUIRED
+        value: "true"
+      - key: CARDIOTWIN_JWT_SECRET
+        generateValue: true
+      - key: CARDIOTWIN_MAX_UPLOAD_MB
+        value: "5"
+      - key: OLLAMA_ENABLED
+        value: "false"
+      - key: OLLAMA_REQUIRED
+        value: "false"
+      - key: LLM_API_ENABLED
+        value: "true"
+      - key: LLM_API_URL
+        value: https://api.groq.com/openai/v1
+      - key: LLM_API_MODEL
+        value: qwen/qwen3.8-27b
+      - key: LLM_API_KEY
+        sync: false
+      - key: DATABASE_URL
+        sync: false
+      - key: CARDIOTWIN_CORS_ORIGINS
+        value: "*"
