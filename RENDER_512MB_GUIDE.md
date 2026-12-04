@@ -116,3 +116,60 @@ Configure these in the Render Dashboard:
 Even after getting RAM down to ~150–250 MB:
 - **Render Free (512 MB)** **spins down after 15 minutes of inactivity**, causing a **30–60 second cold start** on the first request. That can time out mobile BLE uploads and drop WebSocket connections unless the mobile app implements retry + reconnect backoff. Render Free Postgres also expires after 30 days.
 - **Render Starter (\$7/mo, 512 MB)** stays awake 24/7 with no cold starts, making it the minimum practical tier for live BLE + WebSocket demos.
+
+---
+
+## 5. Structural Deficits & Architectural Trade-Offs
+
+Shrinking the backend to fit inside 512 MB on Render introduces several **structural limitations** you and the mobile app must account for:
+
+### 5.1 Loss of Dual-Engine OCR & Automatic Twin Seeding (`ehr/quality.py`, `app/main.py`)
+- **What breaks when `easyocr` is removed:**
+  - When a user uploads a PDF or photo to `POST /ehr/records`, `ehr/pipeline.py` falls back to `tesseract` alone (`ocr_mode = "single_engine"`).
+  - In `ehr/quality.py` (`assess_status()`, lines 51–54), **`single_engine` records are hardcoded to return `status = "needs_review"`**—they can *never* automatically become `"validated"`.
+  - In `app/main.py` (`_record_event()`, lines 75–78), **only `"validated"` records automatically seed `TwinEngine`**. So a photo/PDF EHR upload without EasyOCR will save the record, but **will NOT automatically initialize the patient's digital twin**.
+- **Accuracy deficit:** Tesseract alone is significantly less accurate than EasyOCR on skewed, shadowed, or low-contrast mobile phone photos of lab reports, and cross-engine conflict detection (`field_conflicts`) is lost.
+- **How to work around it:**
+  - In React Native, default to **manual structured JSON entry** (`structured_static`, which sets `ocr_mode = "structured"` -> `validated`), OR run on-device OCR (ML Kit) and submit `POST /ehr/priors` explicitly after reviewing extracted fields.
+
+### 5.2 Model Weight Synchronization & Test Parity (`twin/sensor_observation.py`, `deployment/artifact_loader.py`)
+- **Checkpoint drift risk:** Production serving will read exported `.npz` weight files while training scripts (`training/`) continue producing MindSpore `.ckpt` files (`backbone_features_best.ckpt`, `cardiosynx.ckpt`). Every time a model is retrained, you must re-run the `.ckpt -> .npz` export and parity test; otherwise production silently serves stale weights.
+- **Surrogate & test coupling:** `deployment/artifact_loader.py` (`load_phi_surrogate()`) and training/container tests import `mindspore`, so the slim Render image can run the serving API + API tests (with updated `deployment/health.py`), **not** the MindSpore parity/training test suites.
+
+### 5.3 Single-Process Ceiling (`--workers 1`) & No Horizontal Scaling
+- Because `TelemetryConnectionManager` (`app/services/telemetry.py`) stores WebSocket connections in Python memory, you **cannot** run multiple Uvicorn workers or autoscale to 2+ Render instances behind a load balancer.
+- If you ever scale beyond one 512 MB instance, a patient publishing on Instance A will not reach a doctor subscribed on Instance B unless WebSocket pub/sub is moved to **Redis**.
+
+### 5.4 Disabled Local SLM (`OLLAMA_ENABLED=false`)
+- Tier 3 specialist narratives (`app/services/dossier.py`) and What-If explanations (`app/services/assistant.py`) stay strictly deterministic template strings rather than natural-language SLM prose. (Clinically safe, just less conversational.)
+
+### 5.5 No Raw Waveform Retention Without External Object Storage
+- Without MinIO/S3 (`OBJECT_STORE_*`), patients selecting `raw_30d`, `raw_90d`, or `raw_1y` consent policies will still have `raw_retention.stored = false`—only extracted features, observations, and twin states are persisted in PostgreSQL.
+
+---
+
+## 6. Performance Implications (CPU, Latency & Concurrency)
+
+Render's 512 MB plans come with **heavily throttled, shared CPU (0.1 vCPU on Free, ~0.5 vCPU on Starter)** alongside the 512 MB memory cap.
+
+### 6.1 Positive Impact: Faster Startup & Faster Sensor Inference
+- Dropping `mindspore` (`PYNATIVE_MODE`) and `easyocr` **improves** cold-start time and per-window inference latency:
+  - A pure-NumPy 3-layer MLP forward pass (`(1, 21) -> 96 -> 96 -> 4`) runs in **< 0.2 ms**, avoiding MindSpore's runtime initialization and Tensor allocation overhead.
+  - Docker image size and deploy build time drop dramatically without PyTorch/MindSpore/EasyOCR weights.
+
+### 6.2 Negative Impact: CPU Bottlenecks on Single Worker (`0.1–0.5 vCPU`)
+Because all requests share **one Python worker process** on limited CPU:
+1. **What-If Solver (`POST /patients/{id}/what-if`) is CPU-heavy:**
+   - `physiology/numerical_windkessel.py` integrates the ODE using a Python `for` loop (`N_CYCLES = 18`, `DT = 0.004`, ~3,000–4,500 steps per simulation).
+   - `app/services/assistant.py` (`_solve_rc`) runs `scipy.optimize.least_squares` (`max_nfev=100`), which can invoke that Python ODE loop **50–100+ times per request**.
+   - On 0.1–0.5 vCPU, a single What-If request can take **several hundred milliseconds to >1.5 seconds** of CPU time, competing with other requests.
+2. **WebSocket Live Telemetry Jitter (`WS /ws/telemetry/{patient_id}`):**
+   - Heavy synchronous endpoints (`/what-if`, `/predict`, `/hospitals/{id}/triage`, or Tesseract OCR) share the same process and Python GIL with the WebSocket event loop. Concurrent What-If or OCR calls can cause temporary frame delays on live ECG/PPG streams.
+3. **Large Triage Boards (`GET /hospitals/{id}/triage`):**
+   - `hospital_triage()` queries and evaluates all non-deleted patients in the hospital in Python on each request; as patient count grows (hundreds+), response latency will scale linearly on a single throttled CPU.
+4. **Memory Spikes During Concurrent Packet/Document Uploads:**
+   - Default `CARDIOTWIN_MAX_UPLOAD_MB=20` allows multiple 20 MB requests to sit in memory simultaneously during multipart parsing (`await upload.read()`), which could push a 200 MB process past 512 MB if 5–10 large uploads arrive at once.
+   - **Mitigation:** Set `CARDIOTWIN_MAX_UPLOAD_MB=5` (a 30s 125 Hz dual-channel `CTB1` `int16` packet is only **~15 KB**!), and have the React Native offline sync queue upload batches sequentially (`3–5` packets per request) rather than firing parallel uploads.
+5. **Cold-Start Spikes (Free Tier Only):**
+   - After 15 minutes idle, Render Free suspends the container; waking up FastAPI + Alembic migrations + Postgres pool takes **~30–60s** (vs. **< 50 ms** warm).
+
