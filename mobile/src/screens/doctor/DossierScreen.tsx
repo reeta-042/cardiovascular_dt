@@ -1,0 +1,183 @@
+import React from 'react';
+import { View } from 'react-native';
+import { useQuery } from '@tanstack/react-query';
+import type { NativeStackScreenProps } from '@react-navigation/native-stack';
+import { getDossier } from '../../api/patients';
+import { colors, spacing } from '../../theme';
+import { AppText, Badge, Card, Divider, EmptyState, ErrorBlock, KeyValue, LoadingBlock, Screen, SectionHeader } from '../../components/ui';
+import { BpCategoryBadge } from '../../components/BpCategoryBadge';
+import { formatDateTime, titleCase } from '../../lib/format';
+import type { TriageStackParamList } from '../../navigation/types';
+
+type Props = NativeStackScreenProps<TriageStackParamList, 'Dossier'>;
+
+export function DossierScreen({ route }: Props) {
+  const { patientId } = route.params;
+  const query = useQuery({ queryKey: ['dossier', patientId], queryFn: () => getDossier(patientId) });
+  const dossier: any = query.data;
+
+  const notFound = query.error instanceof Error && (query.error as any).status === 404;
+
+  return (
+    <Screen refreshing={query.isFetching} onRefresh={() => query.refetch()}>
+      {query.isPending ? <LoadingBlock label="Assembling Tier 3 dossier..." /> : null}
+      {query.isError && !notFound ? <ErrorBlock message={(query.error as Error).message} onRetry={() => query.refetch()} /> : null}
+      {notFound ? (
+        <EmptyState title="Twin state missing" message="Run a prediction for this patient before generating the cardiologist dossier." />
+      ) : null}
+
+      {dossier ? (
+        <>
+          <Card>
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start' }}>
+              <View style={{ flex: 1 }}>
+                <AppText variant="h2">Cardiologist dossier</AppText>
+                <AppText variant="tiny" color={colors.muted} style={{ marginTop: 3 }}>
+                  {dossier.dossier_version} | generated {formatDateTime(dossier.generated_at)}
+                </AppText>
+              </View>
+              <BpCategoryBadge category={dossier.hemodynamics?.bp_category} />
+            </View>
+            <AppText variant="tiny" color={colors.muted} style={{ marginTop: spacing.sm }}>
+              Patient {dossier.patient_id} | assigned {dossier.assigned_doctor?.doctor_name || 'unassigned'}
+            </AppText>
+          </Card>
+
+          <SectionHeader title="Hemodynamics" subtitle="Tier 2 exact solver" />
+          <Card>
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap' }}>
+              <DossierStat label="SBP" value={dossier.hemodynamics?.pressures?.SBP} unit="mmHg" />
+              <DossierStat label="DBP" value={dossier.hemodynamics?.pressures?.DBP} unit="mmHg" />
+              <DossierStat label="MAP" value={dossier.hemodynamics?.pressures?.MAP} unit="mmHg" />
+              <DossierStat label="PP" value={dossier.hemodynamics?.pressures?.PP} unit="mmHg" />
+              <DossierStat label="R" value={dossier.hemodynamics?.R_systemic_resistance} unit="mmHg*s/mL" warn />
+              <DossierStat label="C" value={dossier.hemodynamics?.C_arterial_compliance} unit="mL/mmHg" warn />
+              <DossierStat label="SV" value={dossier.hemodynamics?.stroke_volume_ml} unit="mL" warn />
+              <DossierStat label="HR" value={dossier.hemodynamics?.heart_rate_bpm} unit="bpm" />
+              <DossierStat label="CO" value={dossier.hemodynamics?.cardiac_output_l_per_min} unit="L/min" />
+              <DossierStat label="TPRI" value={dossier.hemodynamics?.estimated_tpri} unit="dynes*s*cm^-5" warn />
+            </View>
+            <AppText variant="tiny" color={colors.warn} style={{ marginTop: spacing.sm }}>
+              R, C, SV and derived TPRI are unvalidated research estimates.
+            </AppText>
+          </Card>
+
+          <SectionHeader title="Vascular aging & compliance" />
+          <Card tone={dossier.vascular_compliance?.stiffening_alert ? 'danger' : 'default'}>
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+              <AppText variant="h3">{dossier.vascular_compliance?.category || 'Compliance assessment'}</AppText>
+              {dossier.vascular_compliance?.stiffening_alert ? <Badge label="Stiffening alert" tone="danger" dot /> : <Badge label="Reference range ok" tone="success" />}
+            </View>
+            <KeyValue label="C value" value={String(dossier.vascular_compliance?.c_value_ml_per_mmhg ?? '--') + ' mL/mmHg'} />
+            <KeyValue label="Reference" value={String(dossier.vascular_compliance?.reference_range || '1.2 - 2.0 mL/mmHg')} />
+            <AppText variant="small" color={colors.inkSoft} style={{ marginTop: 6, lineHeight: 19 }}>
+              {dossier.vascular_compliance?.clinical_implication}
+            </AppText>
+          </Card>
+
+          <SectionHeader title="24h diurnal BP dynamics" />
+          <Card>
+            <KeyValue label="Pattern" value={String(dossier.diurnal_dynamics?.circadian_pattern || '--')} />
+            <KeyValue label="Daytime MAP" value={formatOptional(dossier.diurnal_dynamics?.daytime_mean_map_mmhg) + ' mmHg'} />
+            <KeyValue label="Nighttime MAP" value={formatOptional(dossier.diurnal_dynamics?.nighttime_mean_map_mmhg) + ' mmHg'} />
+            <KeyValue label="Dipping ratio" value={formatOptional(dossier.diurnal_dynamics?.dipping_ratio_percent) + ' %'} />
+            <AppText variant="small" color={colors.muted} style={{ marginTop: 6, lineHeight: 19 }}>
+              {dossier.diurnal_dynamics?.clinical_significance}
+            </AppText>
+          </Card>
+
+          <SectionHeader title="PTT wave dynamics" />
+          <Card>
+            <KeyValue label="Mean PTT" value={formatOptional(dossier.ptt_dynamics?.mean_ptt_ms) + ' ms'} />
+            <KeyValue label="Variability" value={formatOptional(dossier.ptt_dynamics?.ptt_variability_ms) + ' ms'} />
+            <KeyValue label="Samples" value={String(dossier.ptt_dynamics?.samples_analyzed ?? 0)} />
+            <AppText variant="small" color={colors.inkSoft} style={{ marginTop: 6, lineHeight: 19 }}>
+              {dossier.ptt_dynamics?.stiffness_indicator}
+            </AppText>
+          </Card>
+
+          <SectionHeader title="EHR clinical correlates" />
+          <Card>
+            <AppText variant="h3" style={{ marginBottom: spacing.xs }}>
+              Renal
+            </AppText>
+            <KeyValue label="Creatinine" value={formatOptional(dossier.ehr_correlates?.renal_markers?.creatinine_mg_dl) + ' mg/dL'} />
+            <KeyValue label="eGFR (CKD-EPI 2021)" value={formatOptional(dossier.ehr_correlates?.renal_markers?.egfr_ckd_epi_2021) + ' mL/min/1.73m2'} />
+            <KeyValue label="CKD stage" value={String(dossier.ehr_correlates?.renal_markers?.ckd_stage || '--')} />
+            <Divider style={{ marginVertical: spacing.sm }} />
+            <AppText variant="h3" style={{ marginBottom: spacing.xs }}>
+              Metabolic & lipid
+            </AppText>
+            <KeyValue label="Total cholesterol" value={formatOptional(dossier.ehr_correlates?.lipid_panel?.total_cholesterol_mg_dl) + ' mg/dL'} />
+            <KeyValue label="HDL" value={formatOptional(dossier.ehr_correlates?.lipid_panel?.hdl_mg_dl) + ' mg/dL'} />
+            <KeyValue label="ASCVD 10yr risk" value={formatOptional(dossier.ehr_correlates?.lipid_panel?.ascvd_10yr_risk_percent) + ' %'} />
+            <AppText variant="tiny" color={colors.warn} style={{ marginTop: spacing.sm }}>
+              eGFR and ASCVD are published risk equations - unvalidated in this project.
+            </AppText>
+          </Card>
+
+          <SectionHeader title="Guideline decision support" />
+          <Card>
+            <AppText variant="tiny" color={colors.muted}>
+              {dossier.clinical_decision_support?.source}
+            </AppText>
+            <KeyValue label="BP goal" value={String(dossier.clinical_decision_support?.bp_goal || '--')} />
+            <ListBlock title="Diagnostic" items={dossier.clinical_decision_support?.diagnostic_considerations} />
+            <ListBlock title="Pharmacological" items={dossier.clinical_decision_support?.pharmacological_considerations} />
+            <AppText variant="tiny" color={colors.muted} style={{ marginTop: 6, lineHeight: 17 }}>
+              {dossier.clinical_decision_support?.disclaimer}
+            </AppText>
+          </Card>
+
+          <SectionHeader title="Specialist consult narrative" subtitle={String(dossier.specialist_consult_narrative?.verification || '')} />
+          <Card tone="flat">
+            <AppText variant="small" color={colors.inkSoft} style={{ lineHeight: 19 }}>
+              {dossier.specialist_consult_narrative?.text}
+            </AppText>
+            <AppText variant="tiny" color={colors.muted} style={{ marginTop: 6 }}>
+              Source: {titleCase(String(dossier.specialist_consult_narrative?.source || 'deterministic_rules'))}
+            </AppText>
+          </Card>
+        </>
+      ) : null}
+    </Screen>
+  );
+}
+
+function formatOptional(value: unknown): string {
+  if (value === null || value === undefined) return '--';
+  const number = Number(value);
+  return Number.isNaN(number) ? String(value) : String(Math.round(number * 10) / 10);
+}
+
+function DossierStat({ label, value, unit, warn }: { label: string; value?: number; unit: string; warn?: boolean }) {
+  return (
+    <View style={{ width: '33%', paddingVertical: 6 }}>
+      <AppText variant="tiny" color={colors.muted}>
+        {label}
+      </AppText>
+      <AppText variant="bodyStrong" color={warn ? colors.warn : colors.ink}>
+        {value !== undefined && value !== null ? String(Math.round(Number(value) * 10) / 10) : '--'}
+      </AppText>
+      <AppText variant="tiny" color={colors.muted}>
+        {unit}
+      </AppText>
+    </View>
+  );
+}
+
+function ListBlock({ title, items }: { title: string; items?: string[] }) {
+  if (!items || items.length === 0) return null;
+  return (
+    <View style={{ marginTop: spacing.sm }}>
+      <AppText variant="bodyStrong" style={{ marginBottom: 4 }}>
+        {title}
+      </AppText>
+      {items.map((item, index) => (
+        <AppText key={String(index)} variant="small" color={colors.inkSoft} style={{ marginBottom: 3, lineHeight: 18 }}>
+          {'\u2022 ' + item}
+        </AppText>
+      ))}
+    </View>
+  );
+}
