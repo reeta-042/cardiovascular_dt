@@ -2,11 +2,13 @@ import React from 'react';
 import { View } from 'react-native';
 import { useQuery } from '@tanstack/react-query';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
+import { Ionicons } from '@expo/vector-icons';
 import { listPatientDevices } from '../../api/devices';
 import { listSensorUploads } from '../../api/patients';
 import { useAuthStore } from '../../store/authStore';
-import { colors, radius, spacing } from '../../theme';
-import { AppText, Badge, Button, Card, KeyValue, Screen, SectionHeader } from '../../components/ui';
+import { colors, fonts, radius, spacing } from '../../theme';
+import { AppText, Badge, Button, Card, Screen, SectionHeader } from '../../components/ui';
+import { ScreenIntro } from '../../components/ScreenIntro';
 import { formatDateTime, relativeTime } from '../../lib/format';
 import type { WearableStackParamList } from '../../navigation/types';
 
@@ -27,46 +29,96 @@ export function WearableDashboardScreen({ navigation }: Props) {
 
   const devices = devicesQuery.data || [];
   const uploads = uploadsQuery.data?.uploads || [];
+  const paired = devices.length > 0;
 
   return (
     <Screen refreshing={devicesQuery.isFetching} onRefresh={() => { void devicesQuery.refetch(); void uploadsQuery.refetch(); }}>
-      <Card tone="primary">
-        <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-          <View style={{ flex: 1 }}>
-            <AppText variant="h2" color={colors.primaryDark}>
-              ESP32 wearable
-            </AppText>
-            <AppText variant="small" color={colors.primary} style={{ marginTop: 4 }}>
-              Lead-I ECG + PPG, 125 Hz, 30-second windows
+      <ScreenIntro
+        kicker="Hardware"
+        title="Wearable"
+        subtitle="Lead-I ECG and PPG captured in 30-second windows, then solved into your twin."
+      />
+
+      <View
+        style={{
+          backgroundColor: colors.panel,
+          borderRadius: radius.xxl,
+          borderWidth: 1,
+          borderColor: colors.panelLine,
+          padding: spacing.xl,
+          marginBottom: spacing.md,
+          overflow: 'hidden',
+        }}
+      >
+        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+          <AppText variant="kicker" color="rgba(244,239,230,0.45)">
+            Paired hardware
+          </AppText>
+          <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+            <View
+              style={{
+                width: 6,
+                height: 6,
+                borderRadius: 3,
+                backgroundColor: paired ? '#8FD9B6' : 'rgba(244,239,230,0.35)',
+                marginRight: 6,
+              }}
+            />
+            <AppText variant="micro" color="rgba(244,239,230,0.55)">
+              {paired ? 'Paired' : 'Not paired'}
             </AppText>
           </View>
-          <Badge label={devices.length ? 'Paired' : 'Not paired'} tone={devices.length ? 'success' : 'default'} dot />
         </View>
 
-        <View style={{ marginTop: spacing.md }}>
-          {devices.length === 0 ? (
-            <AppText variant="small" color={colors.inkSoft} style={{ lineHeight: 19 }}>
-              No device is paired to your record yet. A clinician can register and pair your ESP32 in the hospital
-              workspace.
-            </AppText>
-          ) : (
-            devices.map((device) => (
-              <View key={device.device_id} style={{ marginTop: spacing.sm }}>
-                <KeyValue label={device.label || device.model || 'Wearable'} value={device.status} />
-                <AppText variant="tiny" color={colors.muted}>
-                  Device {device.device_id.slice(0, 8)}... | last seen {relativeTime(device.last_seen_at)}
+        <View style={{ flexDirection: 'row', alignItems: 'flex-end', marginTop: spacing.md }}>
+          <AppText
+            style={{
+              fontFamily: fonts.serif,
+              fontSize: 34,
+              lineHeight: 38,
+              letterSpacing: -0.6,
+              color: colors.cream,
+            }}
+          >
+            ESP32
+          </AppText>
+          <AppText variant="small" color="rgba(244,239,230,0.45)" style={{ marginLeft: 10, marginBottom: 5 }}>
+            ECG + PPG · 125 Hz
+          </AppText>
+        </View>
+
+        <View style={{ height: 1, backgroundColor: colors.panelLine, marginVertical: spacing.lg }} />
+
+        {devices.length === 0 ? (
+          <AppText variant="small" color="rgba(244,239,230,0.58)" style={{ lineHeight: 20 }}>
+            No device is paired to your record yet. A clinician can register and pair your ESP32 from the hospital
+            workspace.
+          </AppText>
+        ) : (
+          devices.map((device, index) => (
+            <View key={device.device_id} style={{ marginTop: index === 0 ? 0 : spacing.md }}>
+              <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'baseline' }}>
+                <AppText variant="bodyStrong" color={colors.cream}>
+                  {device.label || device.model || 'Wearable'}
+                </AppText>
+                <AppText variant="micro" color="rgba(244,239,230,0.45)">
+                  {device.status}
                 </AppText>
               </View>
-            ))
-          )}
-        </View>
+              <AppText variant="micro" color="rgba(244,239,230,0.38)" style={{ marginTop: 3 }}>
+                {device.device_id.slice(0, 8)} · last seen {relativeTime(device.last_seen_at)}
+              </AppText>
+            </View>
+          ))
+        )}
 
         <Button
           label="Open BLE scanner"
+          variant="light"
           onPress={() => navigation.navigate('BleScanner')}
-          style={{ marginTop: spacing.md }}
+          style={{ marginTop: spacing.lg }}
         />
-      </Card>
+      </View>
 
       <Card>
         <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
@@ -79,19 +131,23 @@ export function WearableDashboardScreen({ navigation }: Props) {
         </AppText>
         <View
           style={{
-            height: 76,
-            borderRadius: radius.md,
+            height: 96,
+            borderRadius: radius.lg,
             backgroundColor: colors.surfaceAlt,
+            borderWidth: 1,
+            borderColor: colors.lineStrong,
+            borderStyle: 'dashed',
             marginTop: spacing.md,
             alignItems: 'center',
             justifyContent: 'center',
           }}
         >
-          <AppText variant="bodyStrong" color={colors.muted}>
+          <Ionicons name="radio-outline" size={22} color={colors.mutedLight} />
+          <AppText variant="bodyStrong" color={colors.muted} style={{ marginTop: 8 }}>
             No active capture
           </AppText>
-          <AppText variant="tiny" color={colors.muted} style={{ marginTop: 3 }}>
-            30s window = 3,750 samples per channel
+          <AppText variant="micro" color={colors.mutedLight} style={{ marginTop: 3 }}>
+            30s window · 3,750 samples per channel
           </AppText>
         </View>
         <View style={{ flexDirection: 'row', gap: spacing.sm, marginTop: spacing.md }}>
@@ -101,7 +157,7 @@ export function WearableDashboardScreen({ navigation }: Props) {
       </Card>
 
       <Card tone="flat">
-        <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
+        <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
           <AppText variant="bodyStrong">Offline sync queue</AppText>
           <Badge label="0 pending" tone="success" />
         </View>
@@ -112,6 +168,7 @@ export function WearableDashboardScreen({ navigation }: Props) {
       </Card>
 
       <SectionHeader
+        kicker="History"
         title="Recent uploads"
         action={<Button label="View all" variant="ghost" size="sm" fullWidth={false} onPress={() => navigation.navigate('UploadHistory')} />}
       />
@@ -128,7 +185,7 @@ export function WearableDashboardScreen({ navigation }: Props) {
               <AppText variant="bodyStrong">Upload {upload.upload_id.slice(0, 8)}</AppText>
               <Badge label={upload.status || 'received'} tone="primary" />
             </View>
-            <AppText variant="tiny" color={colors.muted} style={{ marginTop: 4 }}>
+            <AppText variant="micro" color={colors.muted} style={{ marginTop: 4 }}>
               {formatDateTime(upload.created_at)}
             </AppText>
           </Card>

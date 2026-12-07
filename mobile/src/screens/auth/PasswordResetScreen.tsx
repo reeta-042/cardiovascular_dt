@@ -4,8 +4,9 @@ import { useMutation } from '@tanstack/react-query';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { confirmPasswordReset, requestPasswordReset } from '../../api/auth';
 import { ApiError } from '../../api/client';
-import { colors, spacing } from '../../theme';
-import { AppText, Button, Card, Screen, TextField } from '../../components/ui';
+import { colors, radius, spacing } from '../../theme';
+import { AppText, Button, TextField } from '../../components/ui';
+import { AuthLayout } from '../../components/AuthLayout';
 import type { AuthStackParamList } from '../../navigation/types';
 
 type Props = NativeStackScreenProps<AuthStackParamList, 'PasswordReset'>;
@@ -38,17 +39,29 @@ export function PasswordResetScreen({ navigation }: Props) {
   });
 
   return (
-    <Screen>
-      <View style={{ marginTop: spacing.lg, marginBottom: spacing.lg }}>
-        <AppText variant="title">Reset password</AppText>
-        <AppText variant="body" color={colors.muted} style={{ marginTop: 6 }}>
-          {step === 'request'
-            ? 'We will send a reset token to your email address.'
-            : 'Enter the reset token and choose a new password.'}
-        </AppText>
-      </View>
-
-      <Card>
+    <AuthLayout
+      eyebrow={step === 'request' ? 'Reset' : 'New password'}
+      title={step === 'request' ? 'Find your' : 'Choose a'}
+      accent={step === 'request' ? 'account.' : 'password.'}
+      subtitle={
+        step === 'request'
+          ? 'We will send a reset token to the email on your CardioTwin account.'
+          : 'Enter the reset token and choose a new password.'
+      }
+      footer={
+        <Button label="Back to sign in" variant="ghost" onPress={() => navigation.navigate('Login')} />
+      }
+    >
+      <View
+        style={{
+          backgroundColor: colors.surface,
+          borderRadius: radius.xxl,
+          borderWidth: 1,
+          borderColor: colors.line,
+          padding: spacing.xl,
+          marginBottom: spacing.lg,
+        }}
+      >
         <TextField
           label="Email"
           value={email}
@@ -90,8 +103,7 @@ export function PasswordResetScreen({ navigation }: Props) {
             />
           </>
         )}
-      </Card>
-      <Button label="Back to sign in" variant="ghost" onPress={() => navigation.navigate('Login')} />
-    </Screen>
+      </View>
+    </AuthLayout>
   );
 }

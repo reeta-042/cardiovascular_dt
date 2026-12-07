@@ -6,8 +6,8 @@ import { listSessions, revokeSession } from '../../api/auth';
 import { createAccessGrant, deleteAccessGrant, exportPatient, getPatient, listAccessGrants, setConsent } from '../../api/patients';
 import { ApiError } from '../../api/client';
 import { useAuthStore } from '../../store/authStore';
-import { colors, spacing } from '../../theme';
-import { AppText, Badge, Button, Card, Chip, Divider, KeyValue, Screen, SectionHeader, TextField } from '../../components/ui';
+import { colors, fonts, radius, spacing } from '../../theme';
+import { AppText, Button, Card, Chip, Screen, SectionHeader, TextField } from '../../components/ui';
 import { formatDateTime, initials, titleCase } from '../../lib/format';
 import type { ProfileStackParamList } from '../../navigation/types';
 
@@ -27,6 +27,11 @@ export function ProfileScreen(_props: Props) {
   const activeHospital = user?.memberships.find((m) => m.hospital_id === activeHospitalId);
   const signOut = useAuthStore((s) => s.signOut);
   const queryClient = useQueryClient();
+  const confirmSignOut = () =>
+    Alert.alert('Sign out?', 'You can sign in again at any time.', [
+      { text: 'Cancel', style: 'cancel' },
+      { text: 'Sign out', style: 'destructive', onPress: () => void signOut() },
+    ]);
 
   const isPatient = user?.account_type === 'patient';
   const [retentionOverride, setRetentionOverride] = useState<string | null>(null);
@@ -89,55 +94,81 @@ export function ProfileScreen(_props: Props) {
 
   return (
     <Screen>
-      <Card>
+      <View
+        style={{
+          backgroundColor: colors.panel,
+          borderRadius: radius.xxl,
+          borderWidth: 1,
+          borderColor: colors.panelLine,
+          padding: spacing.xl,
+          marginTop: spacing.xs,
+          marginBottom: spacing.lg,
+        }}
+      >
         <View style={{ flexDirection: 'row', alignItems: 'center' }}>
           <View
             style={{
-              width: 54,
-              height: 54,
-              borderRadius: 27,
+              width: 58,
+              height: 58,
+              borderRadius: 29,
               backgroundColor: colors.primary,
               alignItems: 'center',
               justifyContent: 'center',
               marginRight: spacing.md,
             }}
           >
-            <AppText variant="h2" color={colors.white}>
+            <AppText variant="h3" color={colors.white}>
               {initials(user?.full_name || user?.email)}
             </AppText>
           </View>
           <View style={{ flex: 1 }}>
-            <AppText variant="h2">{user?.full_name || 'CardioTwin user'}</AppText>
-            <AppText variant="small" color={colors.muted}>
+            <AppText
+              style={{
+                fontFamily: fonts.serif,
+                fontSize: 27,
+                lineHeight: 30,
+                letterSpacing: -0.3,
+                color: colors.cream,
+              }}
+              numberOfLines={1}
+            >
+              {user?.full_name || 'CardioTwin user'}
+            </AppText>
+            <AppText variant="micro" color="rgba(244,239,230,0.5)" style={{ marginTop: 3 }}>
               {user?.email}
             </AppText>
           </View>
         </View>
-        <View style={{ flexDirection: 'row', gap: spacing.sm, marginTop: spacing.md }}>
-          <Badge label={isPatient ? 'Patient' : titleCase(activeHospital?.role || 'staff')} tone="primary" dot />
-          <Badge label={activeHospital?.hospital_name || 'No hospital linked'} tone="default" />
-        </View>
-      </Card>
 
-      {user?.memberships && user.memberships.length > 0 ? (
-        <>
-          <SectionHeader title="Hospital memberships" />
-          <Card>
-            {user.memberships.map((membership) => (
-              <View key={membership.hospital_id}>
-                <KeyValue label={membership.hospital_name || membership.hospital_id.slice(0, 8)} value={titleCase(membership.role)} />
-                <Divider />
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', marginTop: spacing.lg, gap: spacing.sm }}>
+          <DarkChip label={isPatient ? 'Patient' : titleCase(activeHospital?.role || 'staff')} />
+          <DarkChip label={activeHospital?.hospital_name || 'No hospital linked'} muted />
+        </View>
+
+        {user?.memberships && user.memberships.length > 0 ? (
+          <View style={{ marginTop: spacing.lg, paddingTop: spacing.md, borderTopWidth: 1, borderTopColor: colors.panelLine }}>
+            {user.memberships.map((membership, index) => (
+              <View
+                key={membership.hospital_id}
+                style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'baseline', marginTop: index === 0 ? 0 : 8 }}
+              >
+                <AppText variant="small" color="rgba(244,239,230,0.62)" numberOfLines={1} style={{ flex: 1, paddingRight: spacing.sm }}>
+                  {membership.hospital_name || membership.hospital_id.slice(0, 8)}
+                </AppText>
+                <AppText variant="micro" color="rgba(244,239,230,0.4)">
+                  {titleCase(membership.role)}
+                </AppText>
               </View>
             ))}
-          </Card>
-        </>
-      ) : null}
+          </View>
+        ) : null}
+      </View>
 
       {isPatient && patientId ? (
         <>
-          <SectionHeader title="Consent & retention" subtitle={'Current status: ' + titleCase(consent.status)} />
+          <SectionHeader kicker="Privacy" title="Consent & retention" subtitle={'Current status: ' + titleCase(consent.status)} />
           <Card>
-            <AppText variant="small" color={colors.inkSoft} style={{ marginBottom: spacing.sm }}>
+            <AppText variant="kicker" color={colors.muted} style={{ marginBottom: 10 }}>
               Raw waveform retention
             </AppText>
             <View style={{ flexDirection: 'row', flexWrap: 'wrap' }}>
@@ -151,22 +182,23 @@ export function ProfileScreen(_props: Props) {
               ))}
             </View>
             <Button label="Save consent settings" onPress={() => consentMutation.mutate()} loading={consentMutation.isPending} style={{ marginTop: spacing.sm }} />
-            <AppText variant="tiny" color={colors.muted} style={{ marginTop: spacing.sm }}>
+            <AppText variant="micro" color={colors.muted} style={{ marginTop: spacing.sm }}>
               Current policy: {consent.policy}. Consent status: {consent.status}.
             </AppText>
           </Card>
 
-          <SectionHeader title="Caregiver & external access" subtitle="Grants let another account read or write your data" />
+          <SectionHeader kicker="Access" title="Caregiver & external" subtitle="Grants let another account read or write your data" />
           <Card>
             {grantsQuery.data?.grants.map((grant) => (
-              <View key={grant.grant_id} style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: 6 }}>
+              <View key={grant.grant_id} style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: colors.line }}>
                 <View style={{ flex: 1 }}>
                   <AppText variant="bodyStrong">{grant.grantee_email || grant.grantee_user_id.slice(0, 8)}</AppText>
-                  <AppText variant="tiny" color={colors.muted}>
+                  <AppText variant="micro" color={colors.muted} style={{ marginTop: 2 }}>
                     {titleCase(grant.scope)} access
                   </AppText>
                 </View>
                 <Pressable
+                  hitSlop={8}
                   onPress={() =>
                     deleteAccessGrant(patientId, grant.grant_id).then(() =>
                       queryClient.invalidateQueries({ queryKey: ['access-grants', patientId] }),
@@ -191,7 +223,7 @@ export function ProfileScreen(_props: Props) {
               keyboardType="email-address"
               autoCapitalize="none"
               placeholder="caregiver@example.com"
-              containerStyle={{ marginTop: spacing.sm }}
+              containerStyle={{ marginTop: spacing.md }}
             />
             <View style={{ flexDirection: 'row' }}>
               {(['read', 'write', 'full'] as const).map((scope) => (
@@ -207,28 +239,39 @@ export function ProfileScreen(_props: Props) {
             />
           </Card>
 
-          <SectionHeader title="Your data" />
+          <SectionHeader kicker="Portability" title="Your data" />
           <Card>
             <Button label="Export my health data (JSON)" variant="secondary" onPress={() => exportMutation.mutate()} loading={exportMutation.isPending} />
-            <AppText variant="tiny" color={colors.muted} style={{ marginTop: spacing.sm }}>
+            <AppText variant="micro" color={colors.muted} style={{ marginTop: spacing.sm, lineHeight: 15 }}>
               Exports the cardiotwin-export-v1 bundle: demographics, records, observations, twin state and report.
             </AppText>
           </Card>
         </>
       ) : null}
 
-      <SectionHeader title="Active sessions" subtitle="Revoke any device you do not recognise" />
+      <SectionHeader kicker="Security" title="Active sessions" subtitle="Revoke any device you do not recognise" />
       <Card>
-        {sessionsQuery.data?.sessions.map((session) => (
-          <View key={session.id} style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: 7 }}>
-            <View style={{ flex: 1 }}>
+        {sessionsQuery.data?.sessions.map((session, index) => (
+          <View
+            key={session.id}
+            style={{
+              flexDirection: 'row',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              paddingVertical: 9,
+              borderTopWidth: index === 0 ? 0 : 1,
+              borderTopColor: colors.line,
+            }}
+          >
+            <View style={{ flex: 1, paddingRight: spacing.sm }}>
               <AppText variant="bodyStrong">{session.device_metadata?.device_name ? String(session.device_metadata.device_name) : 'CardioTwin device'}</AppText>
-              <AppText variant="tiny" color={colors.muted}>
-                Issued {formatDateTime(session.issued_at)} | {session.active ? 'active' : 'inactive'}
+              <AppText variant="micro" color={colors.muted} style={{ marginTop: 2 }}>
+                Issued {formatDateTime(session.issued_at)} · {session.active ? 'active' : 'inactive'}
               </AppText>
             </View>
             {session.active ? (
               <Pressable
+                hitSlop={8}
                 onPress={() =>
                   revokeSession(session.id).then(() => queryClient.invalidateQueries({ queryKey: ['sessions'] }))
                 }
@@ -247,10 +290,29 @@ export function ProfileScreen(_props: Props) {
         ) : null}
       </Card>
 
-      <Button label="Sign out" variant="danger" onPress={() => signOut()} style={{ marginTop: spacing.lg }} />
-      <AppText variant="tiny" color={colors.muted} style={{ textAlign: 'center', marginTop: spacing.md }}>
-        CardioTwin mobile - Expo preview build. Clinical decision support only.
+      <Button label="Sign out" variant="secondary" onPress={confirmSignOut} style={{ marginTop: spacing.lg }} />
+      <AppText variant="micro" color={colors.mutedLight} style={{ textAlign: 'center', marginTop: spacing.md }}>
+        CardioTwin mobile · Expo preview build. Clinical decision support only.
       </AppText>
     </Screen>
+  );
+}
+
+function DarkChip({ label, muted }: { label: string; muted?: boolean }) {
+  return (
+    <View
+      style={{
+        borderRadius: radius.pill,
+        borderWidth: 1,
+        borderColor: muted ? 'rgba(244,239,230,0.16)' : 'rgba(244,239,230,0.3)',
+        backgroundColor: muted ? 'transparent' : 'rgba(244,239,230,0.08)',
+        paddingHorizontal: 11,
+        paddingVertical: 5,
+      }}
+    >
+      <AppText variant="micro" color={muted ? 'rgba(244,239,230,0.48)' : colors.cream}>
+        {label}
+      </AppText>
+    </View>
   );
 }

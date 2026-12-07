@@ -2,8 +2,10 @@ import React from 'react';
 import { ActivityIndicator, View } from 'react-native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { useAuthStore } from '../store/authStore';
-import { colors, spacing } from '../theme';
+import { colors, fonts, spacing } from '../theme';
 import { AppText } from '../components/ui';
+import { PulseTrace } from '../components/PulseTrace';
+import { BrandMark } from '../components/BrandMark';
 import { AuthNavigator, DoctorTabsNavigator, OnboardingNavigator, PatientTabsNavigator, ProfileNavigator } from './Stacks';
 import type { DoctorRootParamList, PatientRootParamList, RootStackParamList } from './types';
 
@@ -11,27 +13,28 @@ const RootStack = createNativeStackNavigator<RootStackParamList>();
 
 function Splash() {
   return (
-    <View style={{ flex: 1, backgroundColor: colors.bg, alignItems: 'center', justifyContent: 'center' }}>
-      <View
-        style={{
-          width: 68,
-          height: 68,
-          borderRadius: 20,
-          backgroundColor: colors.primary,
-          alignItems: 'center',
-          justifyContent: 'center',
-          marginBottom: spacing.lg,
-        }}
-      >
-        <AppText variant="title" color={colors.white}>
-          CT
+    <View style={{ flex: 1, backgroundColor: colors.panel, alignItems: 'center', justifyContent: 'center', paddingHorizontal: spacing.xl }}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: spacing.lg }}>
+        <BrandMark size={32} />
+        <AppText
+          style={{
+            fontFamily: fonts.serif,
+            fontSize: 38,
+            lineHeight: 42,
+            letterSpacing: -0.6,
+            color: colors.cream,
+          }}
+        >
+          CardioTwin
         </AppText>
       </View>
-      <AppText variant="h2">CardioTwin</AppText>
-      <AppText variant="small" color={colors.muted} style={{ marginTop: 4 }}>
-        Loading your workspace...
+      <View style={{ width: 240 }}>
+        <PulseTrace height={64} color={colors.primary} dim="rgba(244,239,230,0.08)" />
+      </View>
+      <AppText variant="kicker" color="rgba(244,239,230,0.42)" style={{ marginTop: spacing.lg }}>
+        Preparing your twin
       </AppText>
-      <ActivityIndicator color={colors.primary} style={{ marginTop: spacing.lg }} />
+      <ActivityIndicator color={colors.primary} style={{ marginTop: spacing.xl }} />
     </View>
   );
 }

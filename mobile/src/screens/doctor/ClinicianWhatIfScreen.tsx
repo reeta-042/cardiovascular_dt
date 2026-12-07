@@ -4,7 +4,7 @@ import { useMutation, useQuery } from '@tanstack/react-query';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { getScenarioChart, promoteScenario, runWhatIf } from '../../api/assistant';
 import { getAnalysis } from '../../api/patients';
-import { colors, spacing } from '../../theme';
+import { colors, fonts, radius, spacing } from '../../theme';
 import { AppText, Button, Card, Divider, ErrorBlock, LoadingBlock, Screen, SectionHeader, TextField } from '../../components/ui';
 import { HypotheticalBanner } from '../../components/HypotheticalBanner';
 import { WaveformChart } from '../../components/WaveformChart';
@@ -80,16 +80,39 @@ export function ClinicianWhatIfScreen({ route }: Props) {
 
   return (
     <Screen>
-      <Card tone="flat">
-        <AppText variant="small" color={colors.muted}>
-          Patient
+      <View
+        style={{
+          backgroundColor: colors.panel,
+          borderRadius: radius.xxl,
+          borderWidth: 1,
+          borderColor: colors.panelLine,
+          padding: spacing.xl,
+          marginBottom: spacing.md,
+        }}
+      >
+        <AppText variant="kicker" color="rgba(244,239,230,0.42)" style={{ marginBottom: 8 }}>
+          Clinician simulation
         </AppText>
-        <AppText variant="bodyStrong">{patientName || patientId}</AppText>
-      </Card>
+        <AppText
+          style={{
+            fontFamily: fonts.serif,
+            fontSize: 29,
+            lineHeight: 32,
+            letterSpacing: -0.4,
+            color: colors.cream,
+          }}
+          numberOfLines={2}
+        >
+          {patientName || 'Patient'}
+        </AppText>
+        <AppText variant="micro" color="rgba(244,239,230,0.4)" style={{ marginTop: 5 }}>
+          {patientId}
+        </AppText>
+      </View>
 
       <HypotheticalBanner text="Clinician simulation. Promoted scenarios appear in the patient feed and/or Tier 3 dossier with the hypothetical banner." />
 
-      <SectionHeader title="Parameters" subtitle="Prefilled from the current twin" />
+      <SectionHeader kicker="Inputs" title="Parameters" subtitle="Prefilled from the current twin" />
       <Card>
         {analysis.isPending ? <LoadingBlock /> : null}
         {analysis.isError ? <ErrorBlock message={(analysis.error as Error).message} onRetry={() => analysis.refetch()} /> : null}
@@ -111,29 +134,54 @@ export function ClinicianWhatIfScreen({ route }: Props) {
 
       {scenario ? (
         <>
-          <SectionHeader title="Result" subtitle="Baseline -> scenario" />
-          <Card tone="accent">
-            {['SBP', 'DBP', 'MAP', 'PP'].map((key) => (
-              <View key={key}>
-                <View style={{ flexDirection: 'row', justifyContent: 'space-between', paddingVertical: 6 }}>
-                  <AppText variant="small" color={colors.muted}>
-                    {key}
-                  </AppText>
-                  <AppText variant="bodyStrong">
-                    {baseline[key] !== undefined ? Number(baseline[key]).toFixed(1) : '--'}
-                    {'  \u2192  '}
-                    <AppText variant="bodyStrong" color={colors.violet}>
-                      {simulated[key] !== undefined ? Number(simulated[key]).toFixed(1) : '--'}
-                    </AppText>
-                  </AppText>
-                </View>
-                <Divider />
+          <SectionHeader kicker="Output" title="Result" subtitle="Baseline → scenario" />
+          <View
+            style={{
+              backgroundColor: colors.panel,
+              borderRadius: radius.xxl,
+              borderWidth: 1,
+              borderColor: colors.panelLine,
+              padding: spacing.xl,
+              marginBottom: spacing.md,
+            }}
+          >
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: spacing.sm }}>
+              <AppText variant="kicker" color="rgba(244,239,230,0.45)">
+                Pressure · mmHg
+              </AppText>
+              <AppText variant="micro" color="rgba(244,239,230,0.4)">
+                baseline → scenario
+              </AppText>
+            </View>
+            {['SBP', 'DBP', 'MAP', 'PP'].map((key, index) => (
+              <View
+                key={key}
+                style={{
+                  flexDirection: 'row',
+                  alignItems: 'baseline',
+                  paddingVertical: 10,
+                  borderTopWidth: index === 0 ? 0 : 1,
+                  borderTopColor: colors.panelLine,
+                }}
+              >
+                <AppText variant="small" color="rgba(244,239,230,0.5)" style={{ width: 48 }}>
+                  {key}
+                </AppText>
+                <AppText style={{ fontFamily: fonts.semibold, fontSize: 20, color: 'rgba(244,239,230,0.55)', fontVariant: ['tabular-nums'], width: 70 }}>
+                  {baseline[key] !== undefined ? Number(baseline[key]).toFixed(1) : '--'}
+                </AppText>
+                <AppText variant="small" color="rgba(244,239,230,0.3)" style={{ marginHorizontal: 8 }}>
+                  →
+                </AppText>
+                <AppText style={{ fontFamily: fonts.semibold, fontSize: 22, letterSpacing: -0.6, color: '#FF8B97', fontVariant: ['tabular-nums'] }}>
+                  {simulated[key] !== undefined ? Number(simulated[key]).toFixed(1) : '--'}
+                </AppText>
               </View>
             ))}
-            <AppText variant="small" color={colors.inkSoft} style={{ marginTop: spacing.sm, lineHeight: 19 }}>
+            <AppText variant="small" color="rgba(244,239,230,0.58)" style={{ marginTop: spacing.md, lineHeight: 20 }}>
               {scenario.explanation}
             </AppText>
-          </Card>
+          </View>
 
           {chart && chart.series?.length > 0 ? (
             <Card>
@@ -148,7 +196,7 @@ export function ClinicianWhatIfScreen({ route }: Props) {
             </Card>
           ) : null}
 
-          <SectionHeader title="Promote scenario" subtitle="Share with the patient or cardiologist dossier" />
+          <SectionHeader kicker="Share" title="Promote scenario" subtitle="Patient feed or cardiologist dossier" />
           <Card>
             <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
               <AppText variant="body">Share with patient</AppText>

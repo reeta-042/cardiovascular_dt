@@ -2,13 +2,15 @@ import React, { useState } from 'react';
 import { View } from 'react-native';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
+import { Ionicons } from '@expo/vector-icons';
 import { getScenarioChart, runWhatIf, sendAssistantMessage } from '../../api/assistant';
 import { getAnalysis } from '../../api/patients';
 import { ApiError } from '../../api/client';
 import { useAuthStore } from '../../store/authStore';
-import { colors, radius, spacing } from '../../theme';
+import { colors, fonts, radius, spacing } from '../../theme';
 import type { AssistantMessage, ChartResponse, WhatIfScenario } from '../../types/api';
-import { AppText, Button, Card, Chip, Divider, ErrorBlock, LoadingBlock, Screen, SectionHeader, TextField } from '../../components/ui';
+import { AppText, Button, Card, Chip, ErrorBlock, LoadingBlock, Screen, SectionHeader, TextField } from '../../components/ui';
+import { ScreenIntro } from '../../components/ScreenIntro';
 import { HypotheticalBanner } from '../../components/HypotheticalBanner';
 import { WaveformChart } from '../../components/WaveformChart';
 import type { AssistantStackParamList } from '../../navigation/types';
@@ -110,50 +112,21 @@ export function WhatIfScreen(_props: Props) {
 
   return (
     <Screen>
-      <HypotheticalBanner text="Hypothetical simulation only - not a treatment recommendation. Model parameters R, C and SV are unvalidated research estimates." />
+      <ScreenIntro
+        kicker="Assistant"
+        title="What if"
+        subtitle="Move one variable and see how the model answers. These are simulations, not predictions."
+      />
+      <HypotheticalBanner text="Hypothetical simulation only · not a treatment recommendation. R, C and SV are unvalidated research estimates." />
 
-      <SectionHeader title="Ask the assistant" subtitle="Describe a change in plain language" />
+      <SectionHeader kicker="Parameters" title="Run a simulation" subtitle="Prefilled from your current twin" />
       <Card>
-        <View style={{ minHeight: 40 }}>
-          {chat.length === 0 ? (
-            <AppText variant="small" color={colors.muted} style={{ lineHeight: 19 }}>
-              {'Try: "What if my blood pressure were 120/80?" or "Show my current summary." Medication and diagnosis questions return a safe unsupported response.'}
-            </AppText>
-          ) : (
-            chat.map((entry, index) => (
-              <View
-                key={String(index)}
-                style={{
-                  alignSelf: entry.role === 'user' ? 'flex-end' : 'flex-start',
-                  backgroundColor: entry.role === 'user' ? colors.primary : colors.surfaceAlt,
-                  borderRadius: radius.md,
-                  padding: spacing.md,
-                  marginBottom: spacing.sm,
-                  maxWidth: '88%',
-                }}
-              >
-                <AppText variant="small" color={entry.role === 'user' ? colors.white : colors.inkSoft} style={{ lineHeight: 19 }}>
-                  {entry.text}
-                </AppText>
-              </View>
-            ))
-          )}
-        </View>
-        <TextField
-          value={chatInput}
-          onChangeText={setChatInput}
-          placeholder="Type a what-if question..."
-          multiline
-          containerStyle={{ marginTop: spacing.sm, marginBottom: spacing.sm }}
-        />
-        <Button label="Send" size="sm" onPress={send} loading={chatMutation.isPending} fullWidth={false} />
-      </Card>
-
-      <SectionHeader title="Simulate parameters" subtitle="Prefilled from your current twin" />
-      <Card>
-        {analysis.isPending ? <LoadingBlock label="Loading baseline..." /> : null}
+        {analysis.isPending ? <LoadingBlock label="Loading baseline" /> : null}
         {analysis.isError ? <ErrorBlock message={(analysis.error as Error).message} onRetry={() => analysis.refetch()} /> : null}
-        <View style={{ flexDirection: 'row', flexWrap: 'wrap', marginBottom: spacing.md }}>
+        <AppText variant="kicker" color={colors.muted} style={{ marginBottom: 2 }}>
+          Quick targets
+        </AppText>
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', marginTop: spacing.xs }}>
           {presets.map((preset) => (
             <Chip
               key={preset.label}
@@ -166,12 +139,12 @@ export function WhatIfScreen(_props: Props) {
           ))}
         </View>
         <View style={{ flexDirection: 'row', gap: spacing.sm }}>
-          <TextField label="SBP (mmHg)" value={sbpValue} onChangeText={setSbp} keyboardType="number-pad" containerStyle={{ flex: 1 }} />
-          <TextField label="DBP (mmHg)" value={dbpValue} onChangeText={setDbp} keyboardType="number-pad" containerStyle={{ flex: 1 }} />
+          <TextField label="SBP · mmHg" value={sbpValue} onChangeText={setSbp} keyboardType="number-pad" containerStyle={{ flex: 1 }} />
+          <TextField label="DBP · mmHg" value={dbpValue} onChangeText={setDbp} keyboardType="number-pad" containerStyle={{ flex: 1 }} />
         </View>
         <View style={{ flexDirection: 'row', gap: spacing.sm }}>
-          <TextField label="Heart rate (bpm)" value={heartRateValue} onChangeText={setHeartRate} keyboardType="number-pad" containerStyle={{ flex: 1 }} />
-          <TextField label="Stroke volume (mL)" value={strokeVolumeValue} onChangeText={setStrokeVolume} keyboardType="number-pad" containerStyle={{ flex: 1 }} />
+          <TextField label="Heart rate · bpm" value={heartRateValue} onChangeText={setHeartRate} keyboardType="number-pad" containerStyle={{ flex: 1 }} />
+          <TextField label="Stroke volume · mL" value={strokeVolumeValue} onChangeText={setStrokeVolume} keyboardType="number-pad" containerStyle={{ flex: 1 }} />
         </View>
         {error ? (
           <AppText variant="small" color={colors.danger} style={{ marginBottom: spacing.sm }}>
@@ -183,35 +156,86 @@ export function WhatIfScreen(_props: Props) {
 
       {scenario ? (
         <>
-          <SectionHeader title="Baseline vs scenario" subtitle="Exact solver output" />
-          <Card tone="accent">
-            {['SBP', 'DBP', 'MAP', 'PP'].map((key) => (
-              <View key={key}>
-                <View style={{ flexDirection: 'row', justifyContent: 'space-between', paddingVertical: 6 }}>
-                  <AppText variant="small" color={colors.muted}>
-                    {key}
-                  </AppText>
-                  <AppText variant="bodyStrong">
-                    {baselinePressure[key] !== undefined ? Number(baselinePressure[key]).toFixed(1) : '--'}
-                    {'  \u2192  '}
-                    <AppText variant="bodyStrong" color={colors.violet}>
-                      {scenarioPressure[key] !== undefined ? Number(scenarioPressure[key]).toFixed(1) : '--'}
-                    </AppText>
-                    {' mmHg'}
-                  </AppText>
-                </View>
-                <Divider />
+          <SectionHeader kicker="Result" title="Baseline vs scenario" subtitle="Exact solver output" />
+          <View
+            style={{
+              backgroundColor: colors.panel,
+              borderRadius: radius.xxl,
+              borderWidth: 1,
+              borderColor: colors.panelLine,
+              padding: spacing.xl,
+              marginBottom: spacing.md,
+            }}
+          >
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: spacing.sm }}>
+              <AppText variant="kicker" color="rgba(244,239,230,0.45)">
+                Pressure · mmHg
+              </AppText>
+              <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+                <View style={{ width: 14, height: 2, backgroundColor: 'rgba(244,239,230,0.4)', marginRight: 5 }} />
+                <AppText variant="micro" color="rgba(244,239,230,0.4)">
+                  now
+                </AppText>
+                <View style={{ width: 14, height: 2, backgroundColor: '#FF8B97', marginLeft: 10, marginRight: 5 }} />
+                <AppText variant="micro" color="rgba(244,239,230,0.4)">
+                  scenario
+                </AppText>
+              </View>
+            </View>
+            {['SBP', 'DBP', 'MAP', 'PP'].map((key, index) => (
+              <View
+                key={key}
+                style={{
+                  flexDirection: 'row',
+                  alignItems: 'baseline',
+                  paddingVertical: 11,
+                  borderTopWidth: index === 0 ? 0 : 1,
+                  borderTopColor: colors.panelLine,
+                }}
+              >
+                <AppText variant="small" color="rgba(244,239,230,0.5)" style={{ width: 52 }}>
+                  {key}
+                </AppText>
+                <AppText
+                  style={{
+                    fontFamily: fonts.semibold,
+                    fontSize: 20,
+                    color: 'rgba(244,239,230,0.55)',
+                    fontVariant: ['tabular-nums'],
+                    width: 74,
+                  }}
+                >
+                  {baselinePressure[key] !== undefined ? Number(baselinePressure[key]).toFixed(1) : '--'}
+                </AppText>
+                <Ionicons name="arrow-forward" size={14} color="rgba(244,239,230,0.3)" style={{ marginHorizontal: 8 }} />
+                <AppText
+                  style={{
+                    fontFamily: fonts.semibold,
+                    fontSize: 22,
+                    letterSpacing: -0.6,
+                    color: '#FF8B97',
+                    fontVariant: ['tabular-nums'],
+                  }}
+                >
+                  {scenarioPressure[key] !== undefined ? Number(scenarioPressure[key]).toFixed(1) : '--'}
+                </AppText>
               </View>
             ))}
-            <AppText variant="small" color={colors.inkSoft} style={{ marginTop: spacing.sm, lineHeight: 19 }}>
+          </View>
+
+          <Card>
+            <AppText variant="small" color={colors.inkSoft} style={{ lineHeight: 21 }}>
               {scenario.explanation}
             </AppText>
             {scenario.warnings && scenario.warnings.length > 0 ? (
               <View style={{ marginTop: spacing.sm }}>
                 {scenario.warnings.map((warning) => (
-                  <AppText key={warning} variant="tiny" color={colors.warn} style={{ marginTop: 2 }}>
-                    {warning}
-                  </AppText>
+                  <View key={warning} style={{ flexDirection: 'row', marginTop: 4 }}>
+                    <View style={{ width: 4, height: 4, borderRadius: 2, backgroundColor: colors.warn, marginTop: 7, marginRight: 8 }} />
+                    <AppText variant="micro" color={colors.warn} style={{ flex: 1, lineHeight: 16 }}>
+                      {warning}
+                    </AppText>
+                  </View>
                 ))}
               </View>
             ) : null}
@@ -220,20 +244,75 @@ export function WhatIfScreen(_props: Props) {
           {chart && chart.series.length > 0 ? (
             <Card>
               <AppText variant="h3" style={{ marginBottom: spacing.sm }}>
-                Aortic pressure P(t)
+                Aortic pressure · P(t)
               </AppText>
               {chart.series.map((item, index) => (
                 <View key={item.name || 'series-' + String(index)} style={{ marginBottom: spacing.md }}>
-                  <AppText variant="tiny" color={colors.muted} style={{ marginBottom: 3 }}>
-                    {item.name === 'scenario' ? 'Scenario' : 'Baseline'}
-                  </AppText>
-                  <WaveformChart x={item.x} y={item.y} color={item.name === 'scenario' ? colors.violet : colors.primary} height={140} />
+                  <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 4 }}>
+                    <View
+                      style={{
+                        width: 16,
+                        height: 2,
+                        borderRadius: 1,
+                        backgroundColor: item.name === 'scenario' ? colors.accent : colors.primary,
+                        marginRight: 6,
+                      }}
+                    />
+                    <AppText variant="micro" color={colors.muted}>
+                      {item.name === 'scenario' ? 'Scenario' : 'Baseline'}
+                    </AppText>
+                  </View>
+                  <WaveformChart x={item.x} y={item.y} color={item.name === 'scenario' ? colors.accent : colors.primary} height={130} />
                 </View>
               ))}
             </Card>
           ) : null}
         </>
       ) : null}
+
+      <SectionHeader kicker="Conversation" title="Ask the assistant" subtitle="Describe a change in plain language" />
+      <Card>
+        <View style={{ minHeight: 40 }}>
+          {chat.length === 0 ? (
+            <View style={{ flexDirection: 'row', alignItems: 'flex-start' }}>
+              <Ionicons name="sparkles-outline" size={15} color={colors.mutedLight} style={{ marginTop: 2, marginRight: 8 }} />
+              <AppText variant="small" color={colors.muted} style={{ flex: 1, lineHeight: 20 }}>
+                Try “What if my blood pressure were 120/80?” or “Show my current summary.” Medication and diagnosis
+                questions return a safe unsupported response.
+              </AppText>
+            </View>
+          ) : (
+            chat.map((entry, index) => (
+              <View
+                key={String(index)}
+                style={{
+                  alignSelf: entry.role === 'user' ? 'flex-end' : 'flex-start',
+                  backgroundColor: entry.role === 'user' ? colors.ink : colors.surfaceAlt,
+                  borderRadius: radius.lg,
+                  borderBottomRightRadius: entry.role === 'user' ? 5 : radius.lg,
+                  borderBottomLeftRadius: entry.role === 'assistant' ? 5 : radius.lg,
+                  paddingHorizontal: 13,
+                  paddingVertical: 10,
+                  marginBottom: spacing.sm,
+                  maxWidth: '88%',
+                }}
+              >
+                <AppText variant="small" color={entry.role === 'user' ? colors.cream : colors.inkSoft} style={{ lineHeight: 19 }}>
+                  {entry.text}
+                </AppText>
+              </View>
+            ))
+          )}
+        </View>
+        <TextField
+          value={chatInput}
+          onChangeText={setChatInput}
+          placeholder="Type a what-if question"
+          multiline
+          containerStyle={{ marginTop: spacing.sm, marginBottom: spacing.sm }}
+        />
+        <Button label="Send" size="sm" onPress={send} loading={chatMutation.isPending} fullWidth={false} />
+      </Card>
     </Screen>
   );
 }

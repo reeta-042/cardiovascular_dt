@@ -1,11 +1,13 @@
 import React, { useState } from 'react';
-import { View } from 'react-native';
+import { Pressable, View } from 'react-native';
 import { useQuery } from '@tanstack/react-query';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
+import { Ionicons } from '@expo/vector-icons';
 import { getTrends } from '../../api/patients';
 import { useAuthStore } from '../../store/authStore';
-import { colors, spacing } from '../../theme';
-import { AppText, Badge, Button, Card, EmptyState, ErrorBlock, LoadingBlock, Screen, SectionHeader, SegmentedControl } from '../../components/ui';
+import { colors, fonts, radius, spacing } from '../../theme';
+import { AppText, Button, Card, EmptyState, ErrorBlock, LoadingBlock, Screen, SectionHeader, SegmentedControl } from '../../components/ui';
+import { ScreenIntro } from '../../components/ScreenIntro';
 import { TrendBandChart } from '../../components/TrendChart';
 import { formatNumber } from '../../lib/format';
 import type { TrendsStackParamList } from '../../navigation/types';
@@ -29,6 +31,12 @@ export function VitalsTrendsScreen({ navigation }: Props) {
 
   return (
     <Screen refreshing={query.isFetching} onRefresh={() => query.refetch()}>
+      <ScreenIntro
+        kicker="History"
+        title="Trends"
+        subtitle="How your pressure and rhythm move between visits."
+      />
+
       <SegmentedControl
         options={[
           { value: '24h', label: '24 hours' },
@@ -39,25 +47,36 @@ export function VitalsTrendsScreen({ navigation }: Props) {
         onChange={setWindowKey}
       />
 
-      {query.isPending ? <LoadingBlock /> : null}
+      {query.isPending ? <LoadingBlock label="Loading observations" /> : null}
       {query.isError ? <ErrorBlock message={(query.error as Error).message} onRetry={() => query.refetch()} /> : null}
 
       {query.data ? (
         <>
-          <Card tone="primary">
+          <View
+            style={{
+              backgroundColor: colors.panel,
+              borderRadius: radius.xxl,
+              padding: spacing.xl,
+              marginBottom: spacing.md,
+              borderWidth: 1,
+              borderColor: colors.panelLine,
+            }}
+          >
             <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-              <AppText variant="tiny" color={colors.primary} style={{ textTransform: 'uppercase' }}>
+              <AppText variant="kicker" color="rgba(244,239,230,0.45)">
                 Period averages
               </AppText>
-              <Badge label={String(summary?.total_observations || 0) + ' observations'} tone="primary" />
+              <AppText variant="micro" color="rgba(244,239,230,0.4)">
+                {summary?.total_observations || 0} observations
+              </AppText>
             </View>
-            <View style={{ flexDirection: 'row', marginTop: spacing.md }}>
-              <SummaryValue label="SBP" value={summary?.sbp_mean} unit="mmHg" />
+            <View style={{ flexDirection: 'row', marginTop: spacing.lg }}>
+              <SummaryValue label="SBP" value={summary?.sbp_mean} unit="mmHg" accent />
               <SummaryValue label="DBP" value={summary?.dbp_mean} unit="mmHg" />
               <SummaryValue label="MAP" value={summary?.map_mean} unit="mmHg" />
               <SummaryValue label="HR" value={summary?.hr_mean} unit="bpm" />
             </View>
-          </Card>
+          </View>
 
           {points.length === 0 ? (
             <EmptyState
@@ -67,7 +86,7 @@ export function VitalsTrendsScreen({ navigation }: Props) {
             />
           ) : (
             <>
-              <SectionHeader title="Blood pressure" subtitle="Mean with min-max band" />
+              <SectionHeader kicker="Pressure" title="Blood pressure" subtitle="Mean with min-max band" />
               <Card>
                 <Legend color={colors.primary} label="Systolic" />
                 <TrendBandChart
@@ -82,12 +101,12 @@ export function VitalsTrendsScreen({ navigation }: Props) {
                 />
               </Card>
 
-              <SectionHeader title="Heart rate" subtitle="Mean with min-max band" />
+              <SectionHeader kicker="Rhythm" title="Heart rate" subtitle="Mean with min-max band" />
               <Card>
-                <Legend color={colors.violet} label="Heart rate" />
+                <Legend color={colors.ink} label="Heart rate" />
                 <TrendBandChart
                   points={points.map((p) => ({ label: p.label, mean: p.hr_mean, min: p.hr_min, max: p.hr_max }))}
-                  color={colors.violet}
+                  color={colors.ink}
                   unit="bpm"
                 />
               </Card>
@@ -96,31 +115,65 @@ export function VitalsTrendsScreen({ navigation }: Props) {
         </>
       ) : null}
 
-      <Card tone="flat" style={{ marginTop: spacing.md }}>
-        <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-          <View style={{ flex: 1, paddingRight: spacing.md }}>
-            <AppText variant="bodyStrong">Aortic pressure waveform</AppText>
-            <AppText variant="small" color={colors.muted} style={{ marginTop: 3, lineHeight: 18 }}>
-              Inspect the model-solved P(t) curve behind your twin.
-            </AppText>
-          </View>
-          <Button label="Open" variant="secondary" size="sm" fullWidth={false} onPress={() => navigation.navigate('AorticWaveform')} />
+      <Pressable
+        onPress={() => navigation.navigate('AorticWaveform')}
+        style={({ pressed }) => ({
+          flexDirection: 'row',
+          alignItems: 'center',
+          backgroundColor: colors.surfaceAlt,
+          borderWidth: 1,
+          borderColor: colors.lineStrong,
+          borderRadius: radius.xl,
+          padding: spacing.lg,
+          marginTop: spacing.md,
+          opacity: pressed ? 0.7 : 1,
+        })}
+      >
+        <View
+          style={{
+            width: 42,
+            height: 42,
+            borderRadius: 21,
+            backgroundColor: colors.panel,
+            alignItems: 'center',
+            justifyContent: 'center',
+            marginRight: spacing.md,
+          }}
+        >
+          <Ionicons name="pulse-outline" size={19} color={colors.cream} />
         </View>
-      </Card>
+        <View style={{ flex: 1, paddingRight: spacing.sm }}>
+          <AppText variant="bodyStrong">Aortic pressure waveform</AppText>
+          <AppText variant="small" color={colors.muted} style={{ marginTop: 2, lineHeight: 18 }}>
+            Inspect the model-solved P(t) curve behind your twin.
+          </AppText>
+        </View>
+        <Ionicons name="arrow-forward" size={17} color={colors.ink} />
+      </Pressable>
     </Screen>
   );
 }
 
-function SummaryValue({ label, value, unit }: { label: string; value?: number | null; unit: string }) {
+function SummaryValue({ label, value, unit, accent }: { label: string; value?: number | null; unit: string; accent?: boolean }) {
   return (
     <View style={{ flex: 1 }}>
-      <AppText variant="tiny" color={colors.muted}>
+      <AppText variant="kicker" color="rgba(244,239,230,0.4)">
         {label}
       </AppText>
-      <AppText variant="h2" color={colors.primaryDark}>
+      <AppText
+        style={{
+          fontFamily: fonts.semibold,
+          fontSize: 25,
+          lineHeight: 30,
+          letterSpacing: -0.9,
+          color: accent ? '#FF8B97' : colors.cream,
+          fontVariant: ['tabular-nums'],
+          marginTop: 5,
+        }}
+      >
         {formatNumber(value, 0)}
       </AppText>
-      <AppText variant="tiny" color={colors.muted}>
+      <AppText variant="micro" color="rgba(244,239,230,0.35)">
         {unit}
       </AppText>
     </View>
@@ -131,7 +184,7 @@ function Legend({ color, label }: { color: string; label: string }) {
   return (
     <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 4 }}>
       <View style={{ width: 18, height: 3, borderRadius: 2, backgroundColor: color, marginRight: 6 }} />
-      <AppText variant="tiny" color={colors.muted}>
+      <AppText variant="micro" color={colors.muted}>
         {label}
       </AppText>
     </View>

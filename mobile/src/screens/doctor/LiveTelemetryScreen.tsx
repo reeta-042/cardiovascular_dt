@@ -3,8 +3,8 @@ import { View } from 'react-native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { WS_BASE_URL } from '../../config';
 import { getAccessToken } from '../../api/session';
-import { colors, spacing } from '../../theme';
-import { AppText, Badge, Button, Card, KeyValue, Screen, SectionHeader } from '../../components/ui';
+import { colors, fonts, radius, spacing } from '../../theme';
+import { AppText, Button, Card, Screen, SectionHeader } from '../../components/ui';
 import { WaveformChart } from '../../components/WaveformChart';
 import type { TriageStackParamList } from '../../navigation/types';
 
@@ -15,6 +15,13 @@ interface Vitals {
   spo2?: number;
   temp_c?: number;
 }
+
+const statusColor: Record<string, string> = {
+  open: '#8FD9B6',
+  connecting: '#EEC37C',
+  closed: 'rgba(244,239,230,0.4)',
+  error: '#FF8B97',
+};
 
 export function LiveTelemetryScreen({ route }: Props) {
   const { patientId } = route.params;
@@ -90,47 +97,92 @@ export function LiveTelemetryScreen({ route }: Props) {
 
   return (
     <Screen>
-      <Card tone={status === 'open' ? 'accent' : 'flat'}>
+      <View
+        style={{
+          backgroundColor: colors.panel,
+          borderRadius: radius.xxl,
+          borderWidth: 1,
+          borderColor: colors.panelLine,
+          padding: spacing.xl,
+          marginBottom: spacing.md,
+        }}
+      >
         <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-          <AppText variant="h3">WebSocket subscriber</AppText>
-          <Badge label={status} tone={status === 'open' ? 'success' : status === 'error' ? 'danger' : 'default'} dot />
+          <AppText variant="kicker" color="rgba(244,239,230,0.45)">
+            Live telemetry · WSS
+          </AppText>
+          <View
+            style={{
+              flexDirection: 'row',
+              alignItems: 'center',
+              borderWidth: 1,
+              borderColor: 'rgba(244,239,230,0.16)',
+              borderRadius: radius.pill,
+              paddingHorizontal: 9,
+              paddingVertical: 4,
+            }}
+          >
+            <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: statusColor[status], marginRight: 6 }} />
+            <AppText variant="micro" color="rgba(244,239,230,0.65)">
+              {status}
+            </AppText>
+          </View>
         </View>
-        <View style={{ marginTop: spacing.sm }}>
-          <KeyValue label="Publishers online" value={String(publishers)} />
-          <KeyValue label="Subscribers" value={String(subscribers)} />
-          <KeyValue label="Frames received" value={String(frames)} />
+
+        <View style={{ flexDirection: 'row', marginTop: spacing.xl }}>
+          <LiveVital label="Heart rate" value={vitals.hr_bpm} unit="bpm" accent />
+          <LiveVital label="SpO2" value={vitals.spo2} unit="%" />
+          <LiveVital label="Temperature" value={vitals.temp_c} unit="°C" decimals={1} />
         </View>
+
+        <View style={{ flexDirection: 'row', marginTop: spacing.lg, paddingTop: spacing.md, borderTopWidth: 1, borderTopColor: colors.panelLine }}>
+          <TinyStat label="Publishers" value={publishers} />
+          <TinyStat label="Subscribers" value={subscribers} />
+          <TinyStat label="Frames" value={frames} />
+        </View>
+
         {error ? (
-          <AppText variant="small" color={colors.danger} style={{ marginTop: 4 }}>
+          <AppText variant="micro" color="#FF8B97" style={{ marginTop: spacing.md, lineHeight: 15 }}>
             {error}
           </AppText>
         ) : null}
+
         {status !== 'open' ? (
-          <Button label="Reconnect" variant="secondary" size="sm" onPress={() => setAttempt((value) => value + 1)} style={{ marginTop: spacing.md }} />
+          <Button
+            label={status === 'connecting' ? 'Reconnect' : 'Reconnect stream'}
+            variant="light"
+            size="sm"
+            onPress={() => setAttempt((value) => value + 1)}
+            style={{ marginTop: spacing.md }}
+          />
         ) : null}
-      </Card>
+      </View>
 
+      <SectionHeader kicker="Channel 1" title="Lead-I ECG" subtitle="Live relayed frames" />
       <Card>
-        <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
-          <LiveVital label="HR" value={vitals.hr_bpm} unit="bpm" />
-          <LiveVital label="SpO2" value={vitals.spo2} unit="%" />
-          <LiveVital label="Temp" value={vitals.temp_c} unit="C" />
+        <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 4 }}>
+          <View style={{ width: 16, height: 2, borderRadius: 1, backgroundColor: colors.success, marginRight: 6 }} />
+          <AppText variant="micro" color={colors.muted}>
+            ECG · {ecg.length ? ecg.length + ' samples' : 'awaiting publisher'}
+          </AppText>
         </View>
+        <WaveformChart x={x} y={ecg} height={160} color={colors.success} />
       </Card>
 
-      <SectionHeader title="Lead-I ECG" subtitle="Live relayed frames" />
+      <SectionHeader kicker="Channel 2" title="PPG" subtitle="Optical pulse waveform" />
       <Card>
-        <WaveformChart x={x} y={ecg} height={150} color={colors.success} />
-      </Card>
-
-      <SectionHeader title="PPG" subtitle="Optical pulse waveform" />
-      <Card>
-        <WaveformChart x={x} y={ppg} height={150} color={colors.violet} />
+        <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 4 }}>
+          <View style={{ width: 16, height: 2, borderRadius: 1, backgroundColor: colors.accent, marginRight: 6 }} />
+          <AppText variant="micro" color={colors.muted}>
+            PPG · {ppg.length ? ppg.length + ' samples' : 'awaiting publisher'}
+          </AppText>
+        </View>
+        <WaveformChart x={ppg.map((_, index) => index)} y={ppg} height={160} color={colors.accent} />
       </Card>
 
       <Card tone="flat">
         <AppText variant="small" color={colors.muted} style={{ lineHeight: 19 }}>
-          The patient’s app publishes display-rate batches over WSS. Frames are relayed, not stored here. Start the
+          The patient app publishes display-rate batches over WSS. Frames are relayed, not stored here. Start the
           publisher from the patient wearable screen once BLE capture is enabled.
         </AppText>
       </Card>
@@ -138,17 +190,53 @@ export function LiveTelemetryScreen({ route }: Props) {
   );
 }
 
-function LiveVital({ label, value, unit }: { label: string; value?: number; unit: string }) {
+function LiveVital({
+  label,
+  value,
+  unit,
+  accent,
+  decimals = 0,
+}: {
+  label: string;
+  value?: number;
+  unit: string;
+  accent?: boolean;
+  decimals?: number;
+}) {
   return (
     <View style={{ flex: 1 }}>
-      <AppText variant="tiny" color={colors.muted}>
+      <AppText variant="kicker" color="rgba(244,239,230,0.4)">
         {label}
       </AppText>
-      <AppText variant="h2" color={colors.primaryDark}>
-        {value !== undefined ? Math.round(value) : '--'}
+      <View style={{ flexDirection: 'row', alignItems: 'baseline', marginTop: 5 }}>
+        <AppText
+          style={{
+            fontFamily: fonts.semibold,
+            fontSize: 30,
+            lineHeight: 34,
+            letterSpacing: -1.2,
+            color: accent ? '#FF8B97' : colors.cream,
+            fontVariant: ['tabular-nums'],
+          }}
+        >
+          {value !== undefined ? value.toFixed(decimals) : '--'}
+        </AppText>
+        <AppText variant="micro" color="rgba(244,239,230,0.35)" style={{ marginLeft: 4 }}>
+          {unit}
+        </AppText>
+      </View>
+    </View>
+  );
+}
+
+function TinyStat({ label, value }: { label: string; value: number }) {
+  return (
+    <View style={{ flex: 1 }}>
+      <AppText variant="micro" color="rgba(244,239,230,0.38)">
+        {label}
       </AppText>
-      <AppText variant="tiny" color={colors.muted}>
-        {unit}
+      <AppText variant="bodyStrong" color={colors.creamSoft} style={{ marginTop: 2, fontVariant: ['tabular-nums'] }}>
+        {value}
       </AppText>
     </View>
   );

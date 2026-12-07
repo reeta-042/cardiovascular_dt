@@ -9,8 +9,8 @@ function defaultApiBase(): string {
   const configured = process.env.EXPO_PUBLIC_API_BASE_URL;
   if (configured) return trimTrailingSlash(configured);
   // Android emulators reach the host loopback through 10.0.2.2.
-  if (Platform.OS === 'android') return 'http://10.0.2.2:8000';
-  return 'http://127.0.0.1:8000';
+  if (Platform.OS === 'android') return 'https://cardiovascular-dt.onrender.com';
+  return 'https://cardiovascular-dt.onrender.com';
 }
 
 function defaultWsBase(): string {

@@ -5,17 +5,18 @@ import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { setConsent } from '../../api/patients';
 import { ApiError } from '../../api/client';
 import { useAuthStore } from '../../store/authStore';
-import { colors, radius, spacing } from '../../theme';
-import { AppText, Button, Card, Screen } from '../../components/ui';
+import { colors, fonts, radius, spacing } from '../../theme';
+import { AppText, Button, Screen } from '../../components/ui';
+import { OnboardingHeader } from '../../components/OnboardingHeader';
 import type { OnboardingStackParamList } from '../../navigation/types';
 
 type Props = NativeStackScreenProps<OnboardingStackParamList, 'InitialConsent'>;
 
 const policies = [
   { value: 'derived_only', title: 'Derived data only', detail: 'Keep the digital twin outputs. Raw ECG/PPG is discarded after processing.' },
-  { value: 'raw_30d', title: 'Raw waveforms - 30 days', detail: 'Keep raw 30-second windows for 30 days, then discard.' },
-  { value: 'raw_90d', title: 'Raw waveforms - 90 days', detail: 'Keep raw 30-second windows for 90 days, then discard.' },
-  { value: 'raw_1y', title: 'Raw waveforms - 1 year', detail: 'Keep raw 30-second windows for one year for clinical review.' },
+  { value: 'raw_30d', title: 'Raw waveforms · 30 days', detail: 'Keep raw 30-second windows for 30 days, then discard.' },
+  { value: 'raw_90d', title: 'Raw waveforms · 90 days', detail: 'Keep raw 30-second windows for 90 days, then discard.' },
+  { value: 'raw_1y', title: 'Raw waveforms · 1 year', detail: 'Keep raw 30-second windows for one year for clinical review.' },
 ];
 
 export function InitialConsentScreen({ navigation }: Props) {
@@ -40,37 +41,62 @@ export function InitialConsentScreen({ navigation }: Props) {
 
   return (
     <Screen>
-      <View style={{ marginTop: spacing.lg, marginBottom: spacing.lg }}>
-        <AppText variant="title">Consent & data retention</AppText>
-        <AppText variant="body" color={colors.muted} style={{ marginTop: 6, lineHeight: 22 }}>
-          CardioTwin turns your ECG and PPG into a cardiovascular digital twin. Choose how long raw waveforms are
-          kept. You can change this later in Profile.
+      <OnboardingHeader step={2} total={2} onBack={() => navigation.goBack()} />
+
+      <View style={{ marginTop: spacing.xxl, marginBottom: spacing.xl }}>
+        <AppText variant="display">
+          Your data,{'\n'}
+          <AppText
+            style={{
+              fontFamily: fonts.serifItalic,
+              fontSize: 40,
+              lineHeight: 44,
+              letterSpacing: -0.6,
+              color: colors.primary,
+            }}
+          >
+            your terms.
+          </AppText>
+        </AppText>
+        <AppText variant="body" color={colors.muted} style={{ marginTop: 12, lineHeight: 22, maxWidth: 330 }}>
+          CardioTwin turns ECG and PPG into your cardiovascular twin. Choose how long raw waveforms are kept. You can
+          change this later in Profile.
         </AppText>
       </View>
 
-      {policies.map((item) => {
+      <View style={{ flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', marginBottom: spacing.sm }}>
+        <AppText variant="kicker" color={colors.muted}>
+          Raw waveform retention
+        </AppText>
+        <AppText variant="micro" color={colors.mutedLight}>
+          Required
+        </AppText>
+      </View>
+
+      {policies.map((item, index) => {
         const selected = policy === item.value;
         return (
           <Pressable
             key={item.value}
             onPress={() => setPolicy(item.value)}
-            style={{
-              backgroundColor: selected ? colors.primarySoft : colors.surface,
-              borderColor: selected ? colors.primary : colors.line,
-              borderWidth: 1.5,
-              borderRadius: radius.md,
+            style={({ pressed }) => ({
+              backgroundColor: selected ? colors.ink : colors.surface,
+              borderColor: selected ? colors.ink : colors.line,
+              borderWidth: 1,
+              borderRadius: radius.xl,
               padding: spacing.lg,
               marginBottom: spacing.sm,
-            }}
+              opacity: pressed ? 0.82 : 1,
+            })}
           >
             <View style={{ flexDirection: 'row', alignItems: 'center' }}>
               <View
                 style={{
-                  width: 18,
-                  height: 18,
-                  borderRadius: 9,
-                  borderWidth: 2,
-                  borderColor: selected ? colors.primary : colors.line,
+                  width: 22,
+                  height: 22,
+                  borderRadius: 11,
+                  borderWidth: 1,
+                  borderColor: selected ? 'rgba(244,239,230,0.32)' : colors.lineStrong,
                   alignItems: 'center',
                   justifyContent: 'center',
                   marginRight: spacing.md,
@@ -78,29 +104,37 @@ export function InitialConsentScreen({ navigation }: Props) {
               >
                 {selected ? <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: colors.primary }} /> : null}
               </View>
-              <AppText variant="bodyStrong" color={selected ? colors.primary : colors.ink}>
+              <AppText variant="bodyStrong" color={selected ? colors.cream : colors.ink} style={{ flex: 1 }}>
                 {item.title}
               </AppText>
+              <AppText variant="micro" color={selected ? 'rgba(244,239,230,0.4)' : colors.mutedLight}>
+                {String(index + 1).padStart(2, '0')}
+              </AppText>
             </View>
-            <AppText variant="small" color={colors.muted} style={{ marginTop: 6, marginLeft: 30, lineHeight: 19 }}>
+            <AppText
+              variant="small"
+              color={selected ? 'rgba(244,239,230,0.6)' : colors.muted}
+              style={{ marginTop: 7, marginLeft: 34, lineHeight: 19 }}
+            >
               {item.detail}
             </AppText>
           </Pressable>
         );
       })}
 
-      <Card tone="flat" style={{ marginTop: spacing.md }}>
-        <AppText variant="small" color={colors.inkSoft} style={{ lineHeight: 20 }}>
+      <View style={{ flexDirection: 'row', alignItems: 'flex-start', marginTop: spacing.md, paddingHorizontal: spacing.xs }}>
+        <View style={{ width: 4, height: 4, borderRadius: 2, backgroundColor: colors.primary, marginTop: 7, marginRight: 9 }} />
+        <AppText variant="micro" color={colors.muted} style={{ flex: 1, lineHeight: 16 }}>
           By continuing you consent to processing of your wearable and clinic data for digital-twin estimation. This
           is decision support, not a diagnosis. You can withdraw consent at any time.
         </AppText>
-      </Card>
+      </View>
 
       <Button
         label="Grant consent & continue"
         onPress={() => mutation.mutate()}
         loading={mutation.isPending}
-        style={{ marginTop: spacing.md }}
+        style={{ marginTop: spacing.lg }}
       />
       <Button label="Go back" variant="ghost" onPress={() => navigation.goBack()} />
     </Screen>

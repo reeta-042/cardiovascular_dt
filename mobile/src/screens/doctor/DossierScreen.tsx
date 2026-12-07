@@ -3,7 +3,7 @@ import { View } from 'react-native';
 import { useQuery } from '@tanstack/react-query';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { getDossier } from '../../api/patients';
-import { colors, spacing } from '../../theme';
+import { colors, fonts, radius, spacing } from '../../theme';
 import { AppText, Badge, Card, Divider, EmptyState, ErrorBlock, KeyValue, LoadingBlock, Screen, SectionHeader } from '../../components/ui';
 import { BpCategoryBadge } from '../../components/BpCategoryBadge';
 import { formatDateTime, titleCase } from '../../lib/format';
@@ -28,22 +28,59 @@ export function DossierScreen({ route }: Props) {
 
       {dossier ? (
         <>
-          <Card>
+          <View
+            style={{
+              backgroundColor: colors.panel,
+              borderRadius: radius.xxl,
+              borderWidth: 1,
+              borderColor: colors.panelLine,
+              padding: spacing.xl,
+              marginBottom: spacing.md,
+            }}
+          >
             <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start' }}>
-              <View style={{ flex: 1 }}>
-                <AppText variant="h2">Cardiologist dossier</AppText>
-                <AppText variant="tiny" color={colors.muted} style={{ marginTop: 3 }}>
-                  {dossier.dossier_version} | generated {formatDateTime(dossier.generated_at)}
+              <View style={{ flex: 1, paddingRight: spacing.sm }}>
+                <AppText variant="kicker" color="rgba(244,239,230,0.42)" style={{ marginBottom: 8 }}>
+                  Tier 3 · Cardiology
+                </AppText>
+                <AppText
+                  style={{
+                    fontFamily: fonts.serif,
+                    fontSize: 31,
+                    lineHeight: 34,
+                    letterSpacing: -0.5,
+                    color: colors.cream,
+                  }}
+                >
+                  Cardiologist{'\n'}dossier
                 </AppText>
               </View>
-              <BpCategoryBadge category={dossier.hemodynamics?.bp_category} />
+              <BpCategoryBadge category={dossier.hemodynamics?.bp_category} onDark />
             </View>
-            <AppText variant="tiny" color={colors.muted} style={{ marginTop: spacing.sm }}>
-              Patient {dossier.patient_id} | assigned {dossier.assigned_doctor?.doctor_name || 'unassigned'}
+            <View style={{ flexDirection: 'row', marginTop: spacing.lg, paddingTop: spacing.md, borderTopWidth: 1, borderTopColor: colors.panelLine }}>
+              <View style={{ flex: 1 }}>
+                <AppText variant="micro" color="rgba(244,239,230,0.38)">
+                  Version
+                </AppText>
+                <AppText variant="small" color={colors.creamSoft} style={{ marginTop: 2 }}>
+                  {dossier.dossier_version}
+                </AppText>
+              </View>
+              <View style={{ flex: 1.4 }}>
+                <AppText variant="micro" color="rgba(244,239,230,0.38)">
+                  Generated
+                </AppText>
+                <AppText variant="small" color={colors.creamSoft} style={{ marginTop: 2 }}>
+                  {formatDateTime(dossier.generated_at)}
+                </AppText>
+              </View>
+            </View>
+            <AppText variant="micro" color="rgba(244,239,230,0.35)" style={{ marginTop: spacing.sm }}>
+              Patient {dossier.patient_id} · assigned {dossier.assigned_doctor?.doctor_name || 'unassigned'}
             </AppText>
-          </Card>
+          </View>
 
-          <SectionHeader title="Hemodynamics" subtitle="Tier 2 exact solver" />
+          <SectionHeader kicker="Tier 2" title="Hemodynamics" subtitle="Exact solver output" />
           <Card>
             <View style={{ flexDirection: 'row', flexWrap: 'wrap' }}>
               <DossierStat label="SBP" value={dossier.hemodynamics?.pressures?.SBP} unit="mmHg" />
@@ -62,7 +99,7 @@ export function DossierScreen({ route }: Props) {
             </AppText>
           </Card>
 
-          <SectionHeader title="Vascular aging & compliance" />
+          <SectionHeader kicker="Vascular" title="Aging & compliance" />
           <Card tone={dossier.vascular_compliance?.stiffening_alert ? 'danger' : 'default'}>
             <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
               <AppText variant="h3">{dossier.vascular_compliance?.category || 'Compliance assessment'}</AppText>
@@ -75,7 +112,7 @@ export function DossierScreen({ route }: Props) {
             </AppText>
           </Card>
 
-          <SectionHeader title="24h diurnal BP dynamics" />
+          <SectionHeader kicker="Rhythm" title="24h diurnal BP" />
           <Card>
             <KeyValue label="Pattern" value={String(dossier.diurnal_dynamics?.circadian_pattern || '--')} />
             <KeyValue label="Daytime MAP" value={formatOptional(dossier.diurnal_dynamics?.daytime_mean_map_mmhg) + ' mmHg'} />
@@ -86,7 +123,7 @@ export function DossierScreen({ route }: Props) {
             </AppText>
           </Card>
 
-          <SectionHeader title="PTT wave dynamics" />
+          <SectionHeader kicker="Waveform" title="PTT dynamics" />
           <Card>
             <KeyValue label="Mean PTT" value={formatOptional(dossier.ptt_dynamics?.mean_ptt_ms) + ' ms'} />
             <KeyValue label="Variability" value={formatOptional(dossier.ptt_dynamics?.ptt_variability_ms) + ' ms'} />
@@ -96,7 +133,7 @@ export function DossierScreen({ route }: Props) {
             </AppText>
           </Card>
 
-          <SectionHeader title="EHR clinical correlates" />
+          <SectionHeader kicker="Correlates" title="EHR clinical" />
           <Card>
             <AppText variant="h3" style={{ marginBottom: spacing.xs }}>
               Renal
@@ -116,7 +153,7 @@ export function DossierScreen({ route }: Props) {
             </AppText>
           </Card>
 
-          <SectionHeader title="Guideline decision support" />
+          <SectionHeader kicker="Guidelines" title="Decision support" />
           <Card>
             <AppText variant="tiny" color={colors.muted}>
               {dossier.clinical_decision_support?.source}
@@ -129,7 +166,7 @@ export function DossierScreen({ route }: Props) {
             </AppText>
           </Card>
 
-          <SectionHeader title="Specialist consult narrative" subtitle={String(dossier.specialist_consult_narrative?.verification || '')} />
+          <SectionHeader kicker="Narrative" title="Specialist consult" subtitle={String(dossier.specialist_consult_narrative?.verification || '')} />
           <Card tone="flat">
             <AppText variant="small" color={colors.inkSoft} style={{ lineHeight: 19 }}>
               {dossier.specialist_consult_narrative?.text}
@@ -152,14 +189,23 @@ function formatOptional(value: unknown): string {
 
 function DossierStat({ label, value, unit, warn }: { label: string; value?: number; unit: string; warn?: boolean }) {
   return (
-    <View style={{ width: '33%', paddingVertical: 6 }}>
-      <AppText variant="tiny" color={colors.muted}>
+    <View style={{ width: '33.33%', paddingVertical: 9 }}>
+      <AppText variant="micro" color={colors.muted}>
         {label}
       </AppText>
-      <AppText variant="bodyStrong" color={warn ? colors.warn : colors.ink}>
+      <AppText
+        style={{
+          fontFamily: fonts.semibold,
+          fontSize: 20,
+          letterSpacing: -0.6,
+          color: warn ? colors.warn : colors.ink,
+          fontVariant: ['tabular-nums'],
+          marginTop: 2,
+        }}
+      >
         {value !== undefined && value !== null ? String(Math.round(Number(value) * 10) / 10) : '--'}
       </AppText>
-      <AppText variant="tiny" color={colors.muted}>
+      <AppText variant="micro" color={colors.mutedLight}>
         {unit}
       </AppText>
     </View>

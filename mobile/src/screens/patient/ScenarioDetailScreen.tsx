@@ -2,10 +2,11 @@ import React from 'react';
 import { View } from 'react-native';
 import { useQuery } from '@tanstack/react-query';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
+import { Ionicons } from '@expo/vector-icons';
 import { getScenario, getScenarioChart } from '../../api/assistant';
 import { useAuthStore } from '../../store/authStore';
-import { colors, spacing } from '../../theme';
-import { AppText, Card, Divider, ErrorBlock, KeyValue, LoadingBlock, Screen, SectionHeader } from '../../components/ui';
+import { colors, fonts, radius, spacing } from '../../theme';
+import { AppText, Card, ErrorBlock, KeyValue, LoadingBlock, Screen, SectionHeader } from '../../components/ui';
 import { HypotheticalBanner } from '../../components/HypotheticalBanner';
 import { WaveformChart } from '../../components/WaveformChart';
 import type { PatientHomeStackParamList } from '../../navigation/types';
@@ -47,7 +48,7 @@ export function ScenarioDetailScreen({ route }: Props) {
   return (
     <Screen refreshing={scenarioQuery.isFetching} onRefresh={() => { void scenarioQuery.refetch(); void chartQuery.refetch(); }}>
       <HypotheticalBanner text="Simulated from your twin parameters. The scenario values below are what-if outputs, not measured blood pressure." />
-      {scenarioQuery.isPending ? <LoadingBlock /> : null}
+      {scenarioQuery.isPending ? <LoadingBlock label="Loading scenario" /> : null}
       {scenarioQuery.isError ? (
         <ErrorBlock message={(scenarioQuery.error as Error).message} onRetry={() => scenarioQuery.refetch()} />
       ) : null}
@@ -55,41 +56,64 @@ export function ScenarioDetailScreen({ route }: Props) {
       {scenarioQuery.data ? (
         <>
           <Card>
-            <AppText variant="h3">Clinician note</AppText>
-            <AppText variant="body" color={colors.inkSoft} style={{ marginTop: 6, lineHeight: 21 }}>
+            <AppText variant="kicker" color={colors.muted} style={{ marginBottom: 6 }}>
+              Clinician note
+            </AppText>
+            <AppText variant="body" color={colors.inkSoft} style={{ lineHeight: 22 }}>
               {scenarioQuery.data.clinician_notes || 'No note attached to this scenario.'}
             </AppText>
           </Card>
 
-          <SectionHeader title="Baseline vs scenario" subtitle="Exact Windkessel solver output" />
-          <Card>
-            <View style={{ flexDirection: 'row', marginBottom: spacing.sm }}>
-              <AppText variant="tiny" color={colors.muted} style={{ flex: 1 }}>
-                BASELINE
+          <SectionHeader kicker="Comparison" title="Baseline vs scenario" subtitle="Exact Windkessel solver output" />
+          <View
+            style={{
+              backgroundColor: colors.panel,
+              borderRadius: radius.xxl,
+              borderWidth: 1,
+              borderColor: colors.panelLine,
+              padding: spacing.xl,
+              marginBottom: spacing.md,
+            }}
+          >
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: spacing.sm }}>
+              <AppText variant="kicker" color="rgba(244,239,230,0.42)">
+                Pressure · mmHg
               </AppText>
-              <AppText variant="tiny" color={colors.violet} style={{ flex: 1, textAlign: 'right' }}>
-                SCENARIO
-              </AppText>
+              <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+                <View style={{ width: 12, height: 2, backgroundColor: 'rgba(244,239,230,0.35)', marginRight: 5 }} />
+                <AppText variant="micro" color="rgba(244,239,230,0.4)">
+                  baseline
+                </AppText>
+                <View style={{ width: 12, height: 2, backgroundColor: '#FF8B97', marginLeft: 10, marginRight: 5 }} />
+                <AppText variant="micro" color="rgba(244,239,230,0.4)">
+                  scenario
+                </AppText>
+              </View>
             </View>
-            {['SBP', 'DBP', 'MAP', 'PP'].map((key) => (
-              <View key={key}>
-                <View style={{ flexDirection: 'row', justifyContent: 'space-between', paddingVertical: 6 }}>
-                  <AppText variant="small" color={colors.muted}>
-                    {key}
-                  </AppText>
-                  <AppText variant="bodyStrong">
-                    {baseline[key] !== undefined ? baseline[key].toFixed(1) : '--'}
-                    {'  \u2192  '}
-                    <AppText variant="bodyStrong" color={colors.violet}>
-                      {scenario[key] !== undefined ? scenario[key].toFixed(1) : '--'}
-                    </AppText>
-                    {' mmHg'}
-                  </AppText>
-                </View>
-                <Divider />
+            {['SBP', 'DBP', 'MAP', 'PP'].map((key, index) => (
+              <View
+                key={key}
+                style={{
+                  flexDirection: 'row',
+                  alignItems: 'baseline',
+                  paddingVertical: 11,
+                  borderTopWidth: index === 0 ? 0 : 1,
+                  borderTopColor: colors.panelLine,
+                }}
+              >
+                <AppText variant="small" color="rgba(244,239,230,0.5)" style={{ width: 48 }}>
+                  {key}
+                </AppText>
+                <AppText style={{ fontFamily: fonts.semibold, fontSize: 20, color: 'rgba(244,239,230,0.55)', fontVariant: ['tabular-nums'], width: 70 }}>
+                  {baseline[key] !== undefined ? baseline[key].toFixed(1) : '--'}
+                </AppText>
+                <Ionicons name="arrow-forward" size={14} color="rgba(244,239,230,0.3)" style={{ marginHorizontal: 8 }} />
+                <AppText style={{ fontFamily: fonts.semibold, fontSize: 22, letterSpacing: -0.6, color: '#FF8B97', fontVariant: ['tabular-nums'] }}>
+                  {scenario[key] !== undefined ? scenario[key].toFixed(1) : '--'}
+                </AppText>
               </View>
             ))}
-          </Card>
+          </View>
 
           {applied.length > 0 ? (
             <Card>
@@ -100,21 +124,32 @@ export function ScenarioDetailScreen({ route }: Props) {
                 <KeyValue
                   key={String(index)}
                   label={String(change.parameter || 'parameter')}
-                  value={String(change.old ?? '?') + ' \u2192 ' + String(change.new ?? '?') + (change.unit ? ' ' + change.unit : '')}
+                  value={String(change.old ?? '?') + ' → ' + String(change.new ?? '?') + (change.unit ? ' ' + change.unit : '')}
                 />
               ))}
             </Card>
           ) : null}
 
-          <SectionHeader title="Aortic pressure P(t)" subtitle="Overlaid baseline and scenario traces" />
+          <SectionHeader kicker="Waveform" title="Aortic pressure P(t)" subtitle="Baseline and scenario traces" />
           <Card>
-            {chartQuery.isPending ? <LoadingBlock label="Building waveform..." /> : null}
+            {chartQuery.isPending ? <LoadingBlock label="Building waveform" /> : null}
             {series.map((item, index) => (
               <View key={item.name || 'series-' + String(index)} style={{ marginBottom: spacing.md }}>
-                <AppText variant="small" color={colors.inkSoft} style={{ marginBottom: 4 }}>
-                  {item.name === 'scenario' ? 'Scenario' : 'Baseline'}
-                </AppText>
-                <WaveformChart x={item.x} y={item.y} color={item.name === 'scenario' ? colors.violet : colors.primary} height={150} />
+                <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 4 }}>
+                  <View
+                    style={{
+                      width: 16,
+                      height: 2,
+                      borderRadius: 1,
+                      backgroundColor: item.name === 'scenario' ? colors.accent : colors.primary,
+                      marginRight: 6,
+                    }}
+                  />
+                  <AppText variant="micro" color={colors.muted}>
+                    {item.name === 'scenario' ? 'Scenario' : 'Baseline'}
+                  </AppText>
+                </View>
+                <WaveformChart x={item.x} y={item.y} color={item.name === 'scenario' ? colors.accent : colors.primary} height={150} />
               </View>
             ))}
             {chartQuery.isError ? (

@@ -1,13 +1,25 @@
 import React, { useEffect } from 'react';
-import { Linking } from 'react-native';
+import { Linking, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { NavigationContainer } from '@react-navigation/native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { useFonts } from 'expo-font';
+import {
+  PlusJakartaSans_400Regular,
+  PlusJakartaSans_400Regular_Italic,
+  PlusJakartaSans_500Medium,
+  PlusJakartaSans_600SemiBold,
+  PlusJakartaSans_600SemiBold_Italic,
+  PlusJakartaSans_700Bold,
+  PlusJakartaSans_800ExtraBold,
+} from '@expo-google-fonts/plus-jakarta-sans';
 import { RootNavigator } from './src/navigation/RootNavigator';
 import { useAuthStore } from './src/store/authStore';
 import { extractLinkCode, useDeepLinkStore } from './src/store/deepLinkStore';
-import { navTheme } from './src/theme';
+import { navTheme, colors } from './src/theme';
+import { Ambient } from './src/components/Ambient';
+import { AppText } from './src/components/ui';
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -25,6 +37,15 @@ const queryClient = new QueryClient({
 export default function App() {
   const bootstrap = useAuthStore((s) => s.bootstrap);
   const setPendingCode = useDeepLinkStore((s) => s.setPendingCode);
+  const [fontsLoaded, fontError] = useFonts({
+    PlusJakartaSans_400Regular,
+    PlusJakartaSans_400Regular_Italic,
+    PlusJakartaSans_500Medium,
+    PlusJakartaSans_600SemiBold,
+    PlusJakartaSans_600SemiBold_Italic,
+    PlusJakartaSans_700Bold,
+    PlusJakartaSans_800ExtraBold,
+  });
 
   useEffect(() => {
     void bootstrap();
@@ -43,6 +64,22 @@ export default function App() {
       subscription.remove();
     };
   }, [setPendingCode]);
+
+  if (!fontsLoaded && !fontError) {
+    return (
+      <View style={{ flex: 1, backgroundColor: colors.bg }}>
+        <Ambient />
+        <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
+          <AppText variant="display" color={colors.ink}>
+            CardioTwin
+          </AppText>
+          <AppText variant="kicker" color={colors.muted} style={{ marginTop: 10 }}>
+            CALIBRATING
+          </AppText>
+        </View>
+      </View>
+    );
+  }
 
   return (
     <SafeAreaProvider>
