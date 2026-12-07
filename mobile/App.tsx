@@ -20,6 +20,7 @@ import { extractLinkCode, useDeepLinkStore } from './src/store/deepLinkStore';
 import { navTheme, colors } from './src/theme';
 import { Ambient } from './src/components/Ambient';
 import { AppText } from './src/components/ui';
+import { BrandMark } from './src/components/BrandMark';
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -70,9 +71,7 @@ export default function App() {
       <View style={{ flex: 1, backgroundColor: colors.bg }}>
         <Ambient />
         <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
-          <AppText variant="display" color={colors.ink}>
-            CardioTwin
-          </AppText>
+          <BrandMark size={76} />
           <AppText variant="kicker" color={colors.muted} style={{ marginTop: 10 }}>
             CALIBRATING
           </AppText>

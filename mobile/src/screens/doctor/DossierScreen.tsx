@@ -169,9 +169,12 @@ export function DossierScreen({ route }: Props) {
 
           <SectionHeader kicker="Narrative" title="Specialist consult" subtitle={String(dossier.specialist_consult_narrative?.verification || '')} />
           <Card tone="flat">
-            <AppText variant="small" color={colors.inkSoft} style={{ lineHeight: 19 }}>
-              {dossier.specialist_consult_narrative?.text}
-            </AppText>
+            <MarkdownText
+              text={dossier.specialist_consult_narrative?.text}
+              variant="small"
+              color={colors.inkSoft}
+              style={{ lineHeight: 19 }}
+            />
             <AppText variant="tiny" color={colors.muted} style={{ marginTop: 6 }}>
               Source: {titleCase(String(dossier.specialist_consult_narrative?.source || 'deterministic_rules'))}
             </AppText>

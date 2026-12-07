@@ -28,7 +28,7 @@ export function AuthLayout({
 }) {
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: colors.panel }} edges={['top', 'left', 'right']}>
-      <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+      <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
         <ScrollView
           style={{ backgroundColor: colors.panel }}
           contentContainerStyle={{ flexGrow: 1, backgroundColor: colors.panel }}

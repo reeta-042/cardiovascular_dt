@@ -296,9 +296,12 @@ export function PatientHomeScreen({ navigation }: Props) {
                   </View>
                   <View style={{ flex: 1 }}>
                     <AppText variant="bodyStrong">Scenario {index + 1}</AppText>
-                    <AppText variant="small" color={colors.muted} style={{ marginTop: 2 }} numberOfLines={2}>
-                      {scenario.clinician_notes || 'Open to view the clinician comparison.'}
-                    </AppText>
+                    <MarkdownText
+                      text={scenario.clinician_notes || 'Open to view the clinician comparison.'}
+                      variant="small"
+                      color={colors.muted}
+                      style={{ marginTop: 2 }}
+                    />
                   </View>
                   <Ionicons name="chevron-forward" size={16} color={colors.mutedLight} />
                 </Pressable>
@@ -308,9 +311,7 @@ export function PatientHomeScreen({ navigation }: Props) {
 
           {report.notes && report.notes.length > 0 ? (
             <Card tone="flat">
-              <AppText variant="small" color={colors.muted} style={{ lineHeight: 19 }}>
-                {report.notes.join(' ')}
-              </AppText>
+              <MarkdownText text={report.notes.join('\n')} variant="small" color={colors.muted} style={{ lineHeight: 19 }} />
             </Card>
           ) : null}
         </>
@@ -412,9 +413,7 @@ function GuidanceCard({ title, items }: { title: string; items: string[] }) {
       {items.map((item, index) => (
         <View key={String(index)} style={{ flexDirection: 'row', marginBottom: 7 }}>
           <View style={{ width: 4, height: 4, borderRadius: 2, backgroundColor: colors.primary, marginTop: 7, marginRight: 9 }} />
-          <AppText variant="small" color={colors.inkSoft} style={{ flex: 1, lineHeight: 20 }}>
-            {item}
-          </AppText>
+          <MarkdownText text={item} variant="small" color={colors.inkSoft} style={{ flex: 1, lineHeight: 20 }} />
         </View>
       ))}
     </Card>
