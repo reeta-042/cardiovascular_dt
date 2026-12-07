@@ -2,7 +2,7 @@ import React from 'react';
 import { ActivityIndicator, View } from 'react-native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { useAuthStore } from '../store/authStore';
-import { colors, fonts, spacing } from '../theme';
+import { colors, spacing } from '../theme';
 import { AppText } from '../components/ui';
 import { PulseTrace } from '../components/PulseTrace';
 import { BrandMark } from '../components/BrandMark';
@@ -14,19 +14,8 @@ const RootStack = createNativeStackNavigator<RootStackParamList>();
 function Splash() {
   return (
     <View style={{ flex: 1, backgroundColor: colors.panel, alignItems: 'center', justifyContent: 'center', paddingHorizontal: spacing.xl }}>
-      <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: spacing.lg }}>
-        <BrandMark size={32} />
-        <AppText
-          style={{
-            fontFamily: fonts.serif,
-            fontSize: 38,
-            lineHeight: 42,
-            letterSpacing: -0.6,
-            color: colors.cream,
-          }}
-        >
-          CardioTwin
-        </AppText>
+      <View style={{ marginBottom: spacing.lg }}>
+        <BrandMark size={76} />
       </View>
       <View style={{ width: 240 }}>
         <PulseTrace height={64} color={colors.primary} dim="rgba(244,239,230,0.08)" />

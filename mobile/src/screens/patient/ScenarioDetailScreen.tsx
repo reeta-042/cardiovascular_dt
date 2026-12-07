@@ -8,6 +8,7 @@ import { useAuthStore } from '../../store/authStore';
 import { colors, fonts, radius, spacing } from '../../theme';
 import { AppText, Card, ErrorBlock, KeyValue, LoadingBlock, Screen, SectionHeader } from '../../components/ui';
 import { HypotheticalBanner } from '../../components/HypotheticalBanner';
+import { MarkdownText } from '../../components/MarkdownText';
 import { WaveformChart } from '../../components/WaveformChart';
 import type { PatientHomeStackParamList } from '../../navigation/types';
 
@@ -59,9 +60,12 @@ export function ScenarioDetailScreen({ route }: Props) {
             <AppText variant="kicker" color={colors.muted} style={{ marginBottom: 6 }}>
               Clinician note
             </AppText>
-            <AppText variant="body" color={colors.inkSoft} style={{ lineHeight: 22 }}>
-              {scenarioQuery.data.clinician_notes || 'No note attached to this scenario.'}
-            </AppText>
+            <MarkdownText
+              text={scenarioQuery.data.clinician_notes || 'No note attached to this scenario.'}
+              variant="body"
+              color={colors.inkSoft}
+              style={{ lineHeight: 22 }}
+            />
           </Card>
 
           <SectionHeader kicker="Comparison" title="Baseline vs scenario" subtitle="Exact Windkessel solver output" />

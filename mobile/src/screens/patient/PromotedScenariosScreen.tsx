@@ -9,6 +9,7 @@ import { colors, fonts, radius, spacing } from '../../theme';
 import { AppText, Card, EmptyState, ErrorBlock, LoadingBlock, Screen } from '../../components/ui';
 import { ScreenIntro } from '../../components/ScreenIntro';
 import { HypotheticalBanner } from '../../components/HypotheticalBanner';
+import { MarkdownText } from '../../components/MarkdownText';
 import { formatDateTime } from '../../lib/format';
 import type { PatientHomeStackParamList } from '../../navigation/types';
 
@@ -73,9 +74,12 @@ export function PromotedScenariosScreen({ navigation }: Props) {
                 </AppText>
               </View>
             </View>
-            <AppText variant="small" color={colors.inkSoft} style={{ marginTop: 10, lineHeight: 20 }} numberOfLines={3}>
-              {scenario.clinician_notes || 'No clinician note attached.'}
-            </AppText>
+            <MarkdownText
+              text={scenario.clinician_notes || 'No clinician note attached.'}
+              variant="small"
+              color={colors.inkSoft}
+              style={{ marginTop: 10, lineHeight: 20 }}
+            />
             <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: spacing.md }}>
               <AppText variant="micro" color={colors.mutedLight}>
                 Shared {formatDateTime(scenario.promoted_at)}

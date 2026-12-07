@@ -10,6 +10,7 @@ import { AppText, Badge, Button, Card, Divider, EmptyState, ErrorBlock, KeyValue
 import { BpCategoryBadge } from '../../components/BpCategoryBadge';
 import { RedFlagBanner } from '../../components/RedFlagBanner';
 import { ValidationBadge } from '../../components/ValidationBadge';
+import { MarkdownText } from '../../components/MarkdownText';
 import { VitalsHero } from '../../components/VitalsHero';
 import { formatDateTime, titleCase } from '../../lib/format';
 import type { TriageStackParamList } from '../../navigation/types';
@@ -154,9 +155,12 @@ export function PatientDetailScreen({ navigation, route }: Props) {
 
           <SectionHeader kicker="Tier 2" title="Hemodynamics" subtitle="Deterministic Windkessel parameters" />
           <Card>
-            <AppText variant="body" color={colors.inkSoft} style={{ lineHeight: 22 }}>
-              {report.clinician_summary?.text}
-            </AppText>
+            <MarkdownText
+              text={report.clinician_summary?.text}
+              variant="body"
+              color={colors.inkSoft}
+              style={{ lineHeight: 22 }}
+            />
             <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, marginTop: spacing.md }}>
               <Badge label={titleCase(String(report.clinician_summary?.hemodynamic_assessment?.vascular_resistance_category || 'resistance n/a'))} tone="primary" />
               <Badge label={titleCase(String(report.clinician_summary?.hemodynamic_assessment?.arterial_compliance_category || 'compliance n/a'))} tone="violet" />

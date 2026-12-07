@@ -6,6 +6,7 @@ import { getDossier } from '../../api/patients';
 import { colors, fonts, radius, spacing } from '../../theme';
 import { AppText, Badge, Card, Divider, EmptyState, ErrorBlock, KeyValue, LoadingBlock, Screen, SectionHeader } from '../../components/ui';
 import { BpCategoryBadge } from '../../components/BpCategoryBadge';
+import { MarkdownText } from '../../components/MarkdownText';
 import { formatDateTime, titleCase } from '../../lib/format';
 import type { TriageStackParamList } from '../../navigation/types';
 

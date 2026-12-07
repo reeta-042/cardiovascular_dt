@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useId, useState } from 'react';
 import { View } from 'react-native';
 import Svg, { Circle, Defs, Line, LinearGradient, Path, Rect, Stop, Text as SvgText } from 'react-native-svg';
 import { colors, fonts, spacing } from '../theme';
@@ -23,7 +23,14 @@ export function TrendBandChart({
   height?: number;
 }) {
   const [width, setWidth] = useState(0);
-  const usable = points.filter((p) => p.mean !== null && p.mean !== undefined);
+  const gradientId = 'trend-fill-' + useId().replace(/[^a-zA-Z0-9_-]/g, '');
+  const usable = points
+    .filter((p) => typeof p.mean === 'number' && Number.isFinite(p.mean))
+    .map((p) => ({
+      ...p,
+      min: typeof p.min === 'number' && Number.isFinite(p.min) ? p.min : null,
+      max: typeof p.max === 'number' && Number.isFinite(p.max) ? p.max : null,
+    }));
   if (usable.length === 0) {
     return (
       <View style={{ height, alignItems: 'center', justifyContent: 'center' }}>
@@ -40,7 +47,7 @@ export function TrendBandChart({
 
   const allValues: number[] = [];
   usable.forEach((p) => {
-    if (p.mean !== null && p.mean !== undefined) allValues.push(p.mean);
+    allValues.push(p.mean as number);
     if (p.min !== null && p.min !== undefined) allValues.push(p.min);
     if (p.max !== null && p.max !== undefined) allValues.push(p.max);
   });
@@ -75,11 +82,17 @@ export function TrendBandChart({
   const lastY = yFor(last.mean as number);
 
   return (
-    <View onLayout={(event) => setWidth(event.nativeEvent.layout.width)} style={{ height }}>
+    <View
+      accessible
+      accessibilityRole="image"
+      accessibilityLabel={chartDescription(usable, unit)}
+      onLayout={(event) => setWidth(event.nativeEvent.layout.width)}
+      style={{ height }}
+    >
       {width > 0 ? (
         <Svg width={width} height={height}>
           <Defs>
-            <LinearGradient id="ctTrendFill" x1="0" y1="0" x2="0" y2="1">
+            <LinearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
               <Stop offset="0" stopColor={color} stopOpacity="0.22" />
               <Stop offset="0.75" stopColor={color} stopOpacity="0.03" />
               <Stop offset="1" stopColor={color} stopOpacity="0" />
@@ -113,9 +126,9 @@ export function TrendBandChart({
             );
           })}
           {usable.map((p, index) => {
-            if (p.min === null || p.min === undefined || p.max === null || p.max === undefined) return null;
-            const yTop = yFor(p.max);
-            const yBottom = yFor(p.min);
+            if (p.min === null || p.max === null) return null;
+            const yTop = yFor(Math.max(p.min, p.max));
+            const yBottom = yFor(Math.min(p.min, p.max));
             return (
               <Rect
                 key={'band-' + index}
@@ -129,7 +142,7 @@ export function TrendBandChart({
               />
             );
           })}
-          <Path d={areaPath} fill="url(#ctTrendFill)" />
+          <Path d={areaPath} fill={'url(#' + gradientId + ')'} />
           <Path d={meanPath} stroke={color} strokeWidth={2.4} fill="none" strokeLinecap="round" strokeLinejoin="round" />
           <Circle cx={lastX} cy={lastY} r={9} fill={color} opacity={0.14} />
           <Circle cx={lastX} cy={lastY} r={4} fill={color} stroke={colors.surface} strokeWidth={2} />
@@ -167,6 +180,13 @@ export function TrendBandChart({
   );
 }
 
+function chartDescription(points: BandPoint[], unit: string): string {
+  if (!points.length) return 'No chart data.';
+  const first = points[0];
+  const last = points[points.length - 1];
+  return `${points.length} observations plotted in ${unit}. First mean ${first.mean}; latest mean ${last.mean}.`;
+}
+
 function shortLabel(label: string): string {
   if (!label) return '';
   const parts = label.split(' ');
@@ -176,11 +196,12 @@ function shortLabel(label: string): string {
 
 export function Sparkline({ values, color = colors.ink }: { values: number[]; color?: string }) {
   const [width, setWidth] = useState(0);
-  if (values.length < 2) return null;
-  const min = Math.min(...values);
-  const max = Math.max(...values);
+  const usable = values.filter(Number.isFinite);
+  if (usable.length < 2) return null;
+  const min = Math.min(...usable);
+  const max = Math.max(...usable);
   const range = max - min || 1;
-  const path = values
+  const path = usable
     .map((v, i) => {
       const x = (i / (values.length - 1)) * width;
       const y = 28 - ((v - min) / range) * 24;
@@ -188,7 +209,7 @@ export function Sparkline({ values, color = colors.ink }: { values: number[]; co
     })
     .join(' ');
   const lastX = width;
-  const lastY = 28 - ((values[values.length - 1] - min) / range) * 24;
+  const lastY = 28 - ((usable[usable.length - 1] - min) / range) * 24;
   return (
     <View onLayout={(e) => setWidth(e.nativeEvent.layout.width)} style={{ height: 30, marginTop: spacing.xs }}>
       {width > 0 ? (

@@ -46,10 +46,7 @@ export function OnboardingHeader({
             <Ionicons name="arrow-back" size={16} color={colors.ink} />
           </Pressable>
         ) : null}
-        <BrandMark size={30} />
-        <AppText variant="h3" style={{ marginLeft: 9, letterSpacing: -0.2 }}>
-          CardioTwin
-        </AppText>
+        <BrandMark size={38} />
       </View>
       <View style={{ flexDirection: 'row', alignItems: 'center' }}>
         <AppText variant="micro" color={colors.muted}>

@@ -7,6 +7,7 @@ import { getAnalysis } from '../../api/patients';
 import { colors, fonts, radius, spacing } from '../../theme';
 import { AppText, Button, Card, Divider, ErrorBlock, LoadingBlock, Screen, SectionHeader, TextField } from '../../components/ui';
 import { HypotheticalBanner } from '../../components/HypotheticalBanner';
+import { MarkdownText } from '../../components/MarkdownText';
 import { WaveformChart } from '../../components/WaveformChart';
 import type { TriageStackParamList } from '../../navigation/types';
 
@@ -178,9 +179,12 @@ export function ClinicianWhatIfScreen({ route }: Props) {
                 </AppText>
               </View>
             ))}
-            <AppText variant="small" color="rgba(244,239,230,0.58)" style={{ marginTop: spacing.md, lineHeight: 20 }}>
-              {scenario.explanation}
-            </AppText>
+            <MarkdownText
+              text={scenario.explanation}
+              variant="small"
+              color="rgba(244,239,230,0.58)"
+              style={{ marginTop: spacing.md, lineHeight: 20 }}
+            />
           </View>
 
           {chart && chart.series?.length > 0 ? (

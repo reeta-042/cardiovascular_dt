@@ -24,6 +24,8 @@ import { BpCategoryBadge } from '../../components/BpCategoryBadge';
 import { RedFlagBanner } from '../../components/RedFlagBanner';
 import { ValidationBadge } from '../../components/ValidationBadge';
 import { VitalsHero } from '../../components/VitalsHero';
+import { BrandMark } from '../../components/BrandMark';
+import { MarkdownText } from '../../components/MarkdownText';
 import { formatDateTime, initials } from '../../lib/format';
 import type { PatientHomeStackParamList } from '../../navigation/types';
 
@@ -92,12 +94,7 @@ export function PatientHomeScreen({ navigation }: Props) {
   return (
     <Screen refreshing={analysisQuery.isFetching} onRefresh={refresh}>
       <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: spacing.xs }}>
-        <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-          <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: colors.primary }} />
-          <AppText variant="h3" style={{ marginLeft: 9, letterSpacing: -0.2 }}>
-            CardioTwin
-          </AppText>
-        </View>
+        <BrandMark size={38} />
         <Pressable onPress={() => tabNavigation.navigate('ProfileStack')} hitSlop={8}>
           <View
             style={{
@@ -208,9 +205,12 @@ export function PatientHomeScreen({ navigation }: Props) {
             <AppText variant="kicker" color={colors.muted} style={{ marginBottom: 8 }}>
               What this means
             </AppText>
-            <AppText variant="body" color={colors.inkSoft} style={{ lineHeight: 23, fontSize: 15.5 }}>
-              {report.patient_summary?.status_text}
-            </AppText>
+            <MarkdownText
+              text={report.patient_summary?.status_text}
+              variant="body"
+              color={colors.inkSoft}
+              style={{ lineHeight: 23, fontSize: 15.5 }}
+            />
           </Card>
 
           <View style={{ flexDirection: 'row', gap: spacing.sm, marginTop: spacing.xs }}>

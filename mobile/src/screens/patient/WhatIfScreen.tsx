@@ -13,6 +13,7 @@ import { AppText, Button, Card, Chip, ErrorBlock, LoadingBlock, Screen, SectionH
 import { ScreenIntro } from '../../components/ScreenIntro';
 import { HypotheticalBanner } from '../../components/HypotheticalBanner';
 import { WaveformChart } from '../../components/WaveformChart';
+import { MarkdownText } from '../../components/MarkdownText';
 import type { AssistantStackParamList } from '../../navigation/types';
 
 type Props = NativeStackScreenProps<AssistantStackParamList, 'WhatIf'>;
@@ -224,9 +225,7 @@ export function WhatIfScreen(_props: Props) {
           </View>
 
           <Card>
-            <AppText variant="small" color={colors.inkSoft} style={{ lineHeight: 21 }}>
-              {scenario.explanation}
-            </AppText>
+            <MarkdownText text={scenario.explanation} variant="small" color={colors.inkSoft} style={{ lineHeight: 21 }} />
             {scenario.warnings && scenario.warnings.length > 0 ? (
               <View style={{ marginTop: spacing.sm }}>
                 {scenario.warnings.map((warning) => (
@@ -297,9 +296,13 @@ export function WhatIfScreen(_props: Props) {
                   maxWidth: '88%',
                 }}
               >
-                <AppText variant="small" color={entry.role === 'user' ? colors.cream : colors.inkSoft} style={{ lineHeight: 19 }}>
-                  {entry.text}
-                </AppText>
+                {entry.role === 'assistant' ? (
+                  <MarkdownText text={entry.text} variant="small" color={colors.inkSoft} style={{ lineHeight: 19 }} />
+                ) : (
+                  <AppText variant="small" color={colors.cream} style={{ lineHeight: 19 }}>
+                    {entry.text}
+                  </AppText>
+                )}
               </View>
             ))
           )}

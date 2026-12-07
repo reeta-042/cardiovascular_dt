@@ -4,6 +4,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
 import { colors, spacing } from '../theme';
 import { AppText } from './ui';
+import { BrandMark } from './BrandMark';
 import { PulseTrace } from './PulseTrace';
 
 /**
@@ -36,12 +37,7 @@ export function AuthLayout({
         >
           <View style={{ paddingHorizontal: spacing.xl, paddingTop: spacing.md }}>
             <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-              <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-                <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: colors.primary }} />
-                <AppText variant="h3" color={colors.cream} style={{ marginLeft: 9, letterSpacing: -0.2 }}>
-                  CardioTwin
-                </AppText>
-              </View>
+              <BrandMark size={40} />
               <AppText variant="kicker" color="rgba(244,239,230,0.4)">
                 {eyebrow}
               </AppText>
