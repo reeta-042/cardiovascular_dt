@@ -4,7 +4,7 @@ import { useQuery } from '@tanstack/react-query';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { listPromotedScenarios } from '../../api/patients';
 import { useAuthStore } from '../../store/authStore';
-import { colors, spacing } from '../../theme';
+import { colors } from '../../theme';
 import { AppText, Card, EmptyState, ErrorBlock, LoadingBlock, Screen } from '../../components/ui';
 import { HypotheticalBanner } from '../../components/HypotheticalBanner';
 import { formatDateTime } from '../../lib/format';

@@ -5,7 +5,7 @@ import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { createLinkCode, listLinkCodes, revokeLinkCode } from '../../api/hospitals';
 import { ApiError } from '../../api/client';
 import { useAuthStore } from '../../store/authStore';
-import { colors, radius, spacing } from '../../theme';
+import { colors, spacing } from '../../theme';
 import { AppText, Badge, Button, Card, EmptyState, ErrorBlock, KeyValue, LoadingBlock, Screen, SectionHeader, TextField } from '../../components/ui';
 import { formatDate, formatDateTime } from '../../lib/format';
 import type { ToolsStackParamList } from '../../navigation/types';

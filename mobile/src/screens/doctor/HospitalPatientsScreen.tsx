@@ -4,7 +4,7 @@ import { useQuery } from '@tanstack/react-query';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { listHospitalPatients } from '../../api/hospitals';
 import { useAuthStore } from '../../store/authStore';
-import { colors, radius, spacing } from '../../theme';
+import { colors, spacing } from '../../theme';
 import { AppText, Badge, Button, Card, EmptyState, ErrorBlock, LoadingBlock, Screen, TextField } from '../../components/ui';
 import { titleCase } from '../../lib/format';
 import type { PatientsStackParamList } from '../../navigation/types';

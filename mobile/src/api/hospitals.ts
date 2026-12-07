@@ -27,7 +27,7 @@ export function updateHospitalSettings(hospitalId: string, settings: Record<stri
   return request('/hospitals/' + hospitalId + '/settings', { method: 'PATCH', body: settings });
 }
 
-export function listMembers(hospitalId: string): Promise<Array<Record<string, unknown>>> {
+export function listMembers(hospitalId: string): Promise<Record<string, unknown>[]> {
   return request('/hospitals/' + hospitalId + '/members');
 }
 

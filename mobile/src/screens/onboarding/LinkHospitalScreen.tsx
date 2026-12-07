@@ -1,12 +1,12 @@
-import React, { useEffect, useState } from 'react';
-import { Alert, Pressable, View } from 'react-native';
+import React, { useState } from 'react';
+import { Pressable, View } from 'react-native';
 import { useMutation } from '@tanstack/react-query';
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { ApiError } from '../../api/client';
 import { extractLinkCode, useDeepLinkStore } from '../../store/deepLinkStore';
 import { useAuthStore } from '../../store/authStore';
-import { colors, radius, spacing } from '../../theme';
+import { colors, spacing } from '../../theme';
 import { AppText, Button, Card, Screen, TextField } from '../../components/ui';
 import type { OnboardingStackParamList } from '../../navigation/types';
 
@@ -17,21 +17,16 @@ export function LinkHospitalScreen({ navigation }: Props) {
   const pendingCode = useDeepLinkStore((s) => s.pendingCode);
   const setPendingCode = useDeepLinkStore((s) => s.setPendingCode);
   const [permission, requestPermission] = useCameraPermissions();
-  const [code, setCode] = useState('');
+  const [codeDraft, setCodeDraft] = useState<string | null>(null);
+  const code = codeDraft ?? pendingCode ?? '';
   const [scanning, setScanning] = useState(false);
   const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (pendingCode) {
-      setCode(pendingCode);
-      setPendingCode(null);
-    }
-  }, [pendingCode, setPendingCode]);
 
   const mutation = useMutation({
     mutationFn: (value: string) => linkHospital(value),
     onSuccess: () => {
       setScanning(false);
+      setPendingCode(null);
       navigation.navigate('InitialConsent');
     },
     onError: (err) => {
@@ -61,7 +56,7 @@ export function LinkHospitalScreen({ navigation }: Props) {
 
   const onScanned = (result: { data: string }) => {
     const extracted = extractLinkCode(result.data) || result.data.trim().toUpperCase();
-    setCode(extracted);
+    setCodeDraft(extracted);
     setScanning(false);
     mutation.mutate(extracted);
   };
@@ -117,7 +112,7 @@ export function LinkHospitalScreen({ navigation }: Props) {
         <TextField
           label="Hospital link code"
           value={code}
-          onChangeText={(value) => setCode(value.toUpperCase())}
+          onChangeText={(value) => setCodeDraft(value.toUpperCase())}
           autoCapitalize="characters"
           autoCorrect={false}
           placeholder="CT-123456"

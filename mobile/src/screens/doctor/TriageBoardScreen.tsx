@@ -6,7 +6,7 @@ import { getTriage, listHospitals } from '../../api/hospitals';
 import { useAuthStore } from '../../store/authStore';
 import { colors, radius, spacing } from '../../theme';
 import type { TriageItem } from '../../types/api';
-import { AppText, Badge, Card, Chip, EmptyState, ErrorBlock, LoadingBlock, Screen, SegmentedControl } from '../../components/ui';
+import { AppText, Card, Chip, EmptyState, ErrorBlock, LoadingBlock, Screen } from '../../components/ui';
 import { BpCategoryBadge } from '../../components/BpCategoryBadge';
 import { relativeTime } from '../../lib/format';
 import type { TriageStackParamList } from '../../navigation/types';
@@ -25,7 +25,6 @@ const filters = [
 ];
 
 export function TriageBoardScreen({ navigation }: Props) {
-  const user = useAuthStore((s) => s.user);
   const activeHospitalId = useAuthStore((s) => s.activeHospitalId);
   const setActiveHospital = useAuthStore((s) => s.setActiveHospital);
   const [filter, setFilter] = useState('all');

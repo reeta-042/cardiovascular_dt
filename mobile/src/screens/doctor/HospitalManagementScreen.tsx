@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import { Alert, Switch, View } from 'react-native';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
@@ -24,9 +24,9 @@ export function HospitalManagementScreen(_props: Props) {
   const activeHospitalId = useAuthStore((s) => s.activeHospitalId);
   const user = useAuthStore((s) => s.user);
   const queryClient = useQueryClient();
-  const [rawRetention, setRawRetention] = useState(false);
-  const [consentRequired, setConsentRequired] = useState(true);
-  const [defaultPolicy, setDefaultPolicy] = useState('derived_only');
+  const [rawRetentionOverride, setRawRetentionOverride] = useState<boolean | null>(null);
+  const [consentRequiredOverride, setConsentRequiredOverride] = useState<boolean | null>(null);
+  const [defaultPolicyOverride, setDefaultPolicyOverride] = useState<string | null>(null);
   const [inviteEmail, setInviteEmail] = useState('');
   const [inviteRole, setInviteRole] = useState('clinician');
 
@@ -50,13 +50,16 @@ export function HospitalManagementScreen(_props: Props) {
     enabled: !!activeHospitalId,
   });
 
-  useEffect(() => {
-    const settings: any = settingsQuery.data;
-    if (!settings) return;
-    if (typeof settings.raw_retention_enabled === 'boolean') setRawRetention(settings.raw_retention_enabled);
-    if (typeof settings.consent_required === 'boolean') setConsentRequired(settings.consent_required);
-    if (typeof settings.default_retention_policy === 'string') setDefaultPolicy(settings.default_retention_policy);
-  }, [settingsQuery.data]);
+  const settings = settingsQuery.data as
+    | { raw_retention_enabled?: unknown; consent_required?: unknown; default_retention_policy?: unknown }
+    | undefined;
+  const rawRetention =
+    rawRetentionOverride ?? (typeof settings?.raw_retention_enabled === 'boolean' ? settings.raw_retention_enabled : false);
+  const consentRequired =
+    consentRequiredOverride ?? (typeof settings?.consent_required === 'boolean' ? settings.consent_required : true);
+  const defaultPolicy =
+    defaultPolicyOverride ??
+    (typeof settings?.default_retention_policy === 'string' ? settings.default_retention_policy : 'derived_only');
 
   const saveSettings = useMutation({
     mutationFn: () =>
@@ -130,7 +133,7 @@ export function HospitalManagementScreen(_props: Props) {
               Allow storing raw ECG/PPG windows under patient consent.
             </AppText>
           </View>
-          <Switch value={rawRetention} onValueChange={setRawRetention} disabled={!isAdmin} trackColor={{ true: colors.primary }} />
+          <Switch value={rawRetention} onValueChange={setRawRetentionOverride} disabled={!isAdmin} trackColor={{ true: colors.primary }} />
         </View>
         <Divider />
         <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: 6 }}>
@@ -140,7 +143,7 @@ export function HospitalManagementScreen(_props: Props) {
               Require explicit consent before processing patient waveforms.
             </AppText>
           </View>
-          <Switch value={consentRequired} onValueChange={setConsentRequired} disabled={!isAdmin} trackColor={{ true: colors.primary }} />
+          <Switch value={consentRequired} onValueChange={setConsentRequiredOverride} disabled={!isAdmin} trackColor={{ true: colors.primary }} />
         </View>
         <Divider style={{ marginVertical: spacing.sm }} />
         <AppText variant="small" color={colors.inkSoft} style={{ marginBottom: 6 }}>
@@ -148,7 +151,7 @@ export function HospitalManagementScreen(_props: Props) {
         </AppText>
         <View style={{ flexDirection: 'row', flexWrap: 'wrap' }}>
           {['derived_only', 'raw_30d', 'raw_90d', 'raw_1y'].map((policy) => (
-            <Chip key={policy} label={policy} selected={defaultPolicy === policy} onPress={() => isAdmin && setDefaultPolicy(policy)} />
+            <Chip key={policy} label={policy} selected={defaultPolicy === policy} onPress={() => isAdmin && setDefaultPolicyOverride(policy)} />
           ))}
         </View>
         {isAdmin ? <Button label="Save settings" onPress={() => saveSettings.mutate()} loading={saveSettings.isPending} /> : null}

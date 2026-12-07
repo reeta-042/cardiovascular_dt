@@ -26,6 +26,7 @@ export function LiveTelemetryScreen({ route }: Props) {
   const [ecg, setEcg] = useState<number[]>([]);
   const [ppg, setPpg] = useState<number[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
   const socketRef = useRef<WebSocket | null>(null);
   const pingRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
@@ -75,13 +76,15 @@ export function LiveTelemetryScreen({ route }: Props) {
   };
 
   useEffect(() => {
-    connect();
+    // Defer the first connect so socket setup never sets state synchronously in the effect.
+    const timer = setTimeout(connect, 0);
     return () => {
+      clearTimeout(timer);
       if (pingRef.current) clearInterval(pingRef.current);
       if (socketRef.current) socketRef.current.close();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [patientId]);
+  }, [patientId, attempt]);
 
   const x = ecg.map((_, index) => index);
 
@@ -103,7 +106,7 @@ export function LiveTelemetryScreen({ route }: Props) {
           </AppText>
         ) : null}
         {status !== 'open' ? (
-          <Button label="Reconnect" variant="secondary" size="sm" onPress={connect} style={{ marginTop: spacing.md }} />
+          <Button label="Reconnect" variant="secondary" size="sm" onPress={() => setAttempt((value) => value + 1)} style={{ marginTop: spacing.md }} />
         ) : null}
       </Card>
 
@@ -127,7 +130,7 @@ export function LiveTelemetryScreen({ route }: Props) {
 
       <Card tone="flat">
         <AppText variant="small" color={colors.muted} style={{ lineHeight: 19 }}>
-          The patient's app publishes display-rate batches over WSS. Frames are relayed, not stored here. Start the
+          The patient’s app publishes display-rate batches over WSS. Frames are relayed, not stored here. Start the
           publisher from the patient wearable screen once BLE capture is enabled.
         </AppText>
       </Card>

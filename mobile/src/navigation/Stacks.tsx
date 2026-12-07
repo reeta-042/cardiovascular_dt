@@ -5,7 +5,6 @@ import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { Ionicons } from '@expo/vector-icons';
 import { useNavigation } from '@react-navigation/native';
 import { colors } from '../theme';
-import { AppText } from '../components/ui';
 import type {
   AssistantStackParamList,
   AuthStackParamList,
@@ -167,9 +166,9 @@ function AssistantNavigator() {
 const PatientTabs = createBottomTabNavigator<PatientTabsParamList>();
 
 function tabIcon(name: keyof typeof Ionicons.glyphMap, focusedName: keyof typeof Ionicons.glyphMap) {
-  return ({ focused, color, size }: { focused: boolean; color: string; size: number }) => (
-    <Ionicons name={focused ? focusedName : name} size={size} color={color} />
-  );
+  return function TabBarIcon({ focused, color, size }: { focused: boolean; color: string; size: number }) {
+    return <Ionicons name={focused ? focusedName : name} size={size} color={color} />;
+  };
 }
 
 export function PatientTabsNavigator() {

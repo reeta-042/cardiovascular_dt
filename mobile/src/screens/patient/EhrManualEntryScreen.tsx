@@ -4,7 +4,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { createEhrPrior, createEhrRecord, predict } from '../../api/patients';
 import { ApiError } from '../../api/client';
 import { useAuthStore } from '../../store/authStore';
-import { colors, radius, spacing } from '../../theme';
+import { colors, spacing } from '../../theme';
 import { AppText, Button, Card, Chip, Divider, Screen, TextField } from '../../components/ui';
 
 interface Props {

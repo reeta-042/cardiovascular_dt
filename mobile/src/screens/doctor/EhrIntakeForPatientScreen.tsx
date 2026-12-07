@@ -1,5 +1,4 @@
 import React from 'react';
-import { View } from 'react-native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { colors, spacing } from '../../theme';
 import { AppText, Button, Card, Screen } from '../../components/ui';

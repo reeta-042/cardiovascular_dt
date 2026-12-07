@@ -2,8 +2,7 @@ import React from 'react';
 import { View } from 'react-native';
 import { useQuery } from '@tanstack/react-query';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
-import { getScenarioChart } from '../../api/assistant';
-import { getScenario } from '../../api/assistant';
+import { getScenario, getScenarioChart } from '../../api/assistant';
 import { useAuthStore } from '../../store/authStore';
 import { colors, spacing } from '../../theme';
 import { AppText, Card, Divider, ErrorBlock, KeyValue, LoadingBlock, Screen, SectionHeader } from '../../components/ui';
@@ -110,8 +109,8 @@ export function ScenarioDetailScreen({ route }: Props) {
           <SectionHeader title="Aortic pressure P(t)" subtitle="Overlaid baseline and scenario traces" />
           <Card>
             {chartQuery.isPending ? <LoadingBlock label="Building waveform..." /> : null}
-            {series.map((item) => (
-              <View key={item.name || String(Math.random())} style={{ marginBottom: spacing.md }}>
+            {series.map((item, index) => (
+              <View key={item.name || 'series-' + String(index)} style={{ marginBottom: spacing.md }}>
                 <AppText variant="small" color={colors.inkSoft} style={{ marginBottom: 4 }}>
                   {item.name === 'scenario' ? 'Scenario' : 'Baseline'}
                 </AppText>

@@ -291,7 +291,7 @@ export interface WhatIfScenario {
   patient_id: string;
   status: string;
   hypothetical: boolean;
-  applied_changes: Array<Record<string, unknown>>;
+  applied_changes: Record<string, unknown>[];
   baseline: Record<string, unknown>;
   scenario: Record<string, unknown>;
   explanation: string;

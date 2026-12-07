@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import { Alert, Pressable, View } from 'react-native';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
@@ -6,7 +6,7 @@ import { listSessions, revokeSession } from '../../api/auth';
 import { createAccessGrant, deleteAccessGrant, exportPatient, getPatient, listAccessGrants, setConsent } from '../../api/patients';
 import { ApiError } from '../../api/client';
 import { useAuthStore } from '../../store/authStore';
-import { colors, radius, spacing } from '../../theme';
+import { colors, spacing } from '../../theme';
 import { AppText, Badge, Button, Card, Chip, Divider, KeyValue, Screen, SectionHeader, TextField } from '../../components/ui';
 import { formatDateTime, initials, titleCase } from '../../lib/format';
 import type { ProfileStackParamList } from '../../navigation/types';
@@ -29,7 +29,7 @@ export function ProfileScreen(_props: Props) {
   const queryClient = useQueryClient();
 
   const isPatient = user?.account_type === 'patient';
-  const [retention, setRetention] = useState<string>('derived_only');
+  const [retentionOverride, setRetentionOverride] = useState<string | null>(null);
   const [grantEmail, setGrantEmail] = useState('');
   const [grantScope, setGrantScope] = useState<'read' | 'write' | 'full'>('read');
 
@@ -42,10 +42,7 @@ export function ProfileScreen(_props: Props) {
   const consent = patientQuery.data
     ? { status: patientQuery.data.consent_status, policy: patientQuery.data.retention_policy }
     : { status: 'unknown', policy: 'derived_only' };
-
-  useEffect(() => {
-    if (patientQuery.data?.retention_policy) setRetention(patientQuery.data.retention_policy);
-  }, [patientQuery.data?.retention_policy]);
+  const retention = retentionOverride ?? consent.policy;
 
   const sessionsQuery = useQuery({
     queryKey: ['sessions'],
@@ -148,8 +145,8 @@ export function ProfileScreen(_props: Props) {
                 <Chip
                   key={option.value}
                   label={option.label}
-                  selected={(retention || consent.policy) === option.value}
-                  onPress={() => setRetention(option.value)}
+                  selected={retention === option.value}
+                  onPress={() => setRetentionOverride(option.value)}
                 />
               ))}
             </View>

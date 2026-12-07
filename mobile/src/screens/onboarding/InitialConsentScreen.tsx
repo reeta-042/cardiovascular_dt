@@ -19,7 +19,6 @@ const policies = [
 ];
 
 export function InitialConsentScreen({ navigation }: Props) {
-  const user = useAuthStore((s) => s.user);
   const patientId = useAuthStore((s) => s.patientId);
   const refreshUser = useAuthStore((s) => s.refreshUser);
   const [policy, setPolicy] = useState('derived_only');

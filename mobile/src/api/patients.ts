@@ -61,7 +61,7 @@ export function getDossier(patientId: string): Promise<Dossier> {
   return request('/patients/' + patientId + '/cardiologist-dossier');
 }
 
-export function getAudit(patientId: string, limit = 100): Promise<{ entries: Array<Record<string, unknown>>; count: number }> {
+export function getAudit(patientId: string, limit = 100): Promise<{ entries: Record<string, unknown>[]; count: number }> {
   return request('/patients/' + patientId + '/audit' + queryString({ limit }));
 }
 

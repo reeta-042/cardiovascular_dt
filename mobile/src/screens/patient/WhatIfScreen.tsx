@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from 'react';
-import { Alert, Pressable, View } from 'react-native';
+import React, { useState } from 'react';
+import { View } from 'react-native';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { getScenarioChart, runWhatIf, sendAssistantMessage } from '../../api/assistant';
@@ -8,7 +8,7 @@ import { ApiError } from '../../api/client';
 import { useAuthStore } from '../../store/authStore';
 import { colors, radius, spacing } from '../../theme';
 import type { AssistantMessage, ChartResponse, WhatIfScenario } from '../../types/api';
-import { AppText, Button, Card, Chip, Divider, ErrorBlock, KeyValue, LoadingBlock, Screen, SectionHeader, TextField } from '../../components/ui';
+import { AppText, Button, Card, Chip, Divider, ErrorBlock, LoadingBlock, Screen, SectionHeader, TextField } from '../../components/ui';
 import { HypotheticalBanner } from '../../components/HypotheticalBanner';
 import { WaveformChart } from '../../components/WaveformChart';
 import type { AssistantStackParamList } from '../../navigation/types';
@@ -34,44 +34,42 @@ export function WhatIfScreen(_props: Props) {
     enabled: !!patientId,
   });
 
-  const [sbp, setSbp] = useState('');
-  const [dbp, setDbp] = useState('');
-  const [heartRate, setHeartRate] = useState('');
-  const [strokeVolume, setStrokeVolume] = useState('');
+  const report = analysis.data?.report;
+  const [sbp, setSbp] = useState<string | null>(null);
+  const [dbp, setDbp] = useState<string | null>(null);
+  const [heartRate, setHeartRate] = useState<string | null>(null);
+  const [strokeVolume, setStrokeVolume] = useState<string | null>(null);
+  const sbpValue = sbp ?? roundText(report?.pressure?.SBP?.value);
+  const dbpValue = dbp ?? roundText(report?.pressure?.DBP?.value);
+  const heartRateValue = heartRate ?? roundText(report?.theta?.HR?.value);
+  const strokeVolumeValue = strokeVolume ?? roundText(report?.theta?.SV?.value);
   const [scenario, setScenario] = useState<WhatIfScenario | null>(null);
   const [chart, setChart] = useState<ChartResponse | null>(null);
   const [chatInput, setChatInput] = useState('');
   const [chat, setChat] = useState<ChatEntry[]>([]);
   const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
-    const report = analysis.data?.report;
-    if (!report) return;
-    if (report.pressure?.SBP?.value !== undefined) setSbp(String(Math.round(Number(report.pressure.SBP.value))));
-    if (report.pressure?.DBP?.value !== undefined) setDbp(String(Math.round(Number(report.pressure.DBP.value))));
-    if (report.theta?.HR?.value !== undefined) setHeartRate(String(Math.round(Number(report.theta.HR.value))));
-    if (report.theta?.SV?.value !== undefined) setStrokeVolume(String(Math.round(Number(report.theta.SV.value))));
-  }, [analysis.data]);
-
   const scenarioMutation = useMutation({
     mutationFn: async () => {
       if (!patientId) throw new Error('No patient selected.');
       const baseline = analysis.data?.report;
-      const changes: Array<{ parameter: string; mode: 'set'; value: number }> = [];
+      const changes: { parameter: string; mode: 'set'; value: number }[] = [];
       const baseSbp = baseline?.pressure?.SBP?.value;
       const baseDbp = baseline?.pressure?.DBP?.value;
       const baseHr = baseline?.theta?.HR?.value;
       const baseSv = baseline?.theta?.SV?.value;
       if (baseSbp === undefined || baseSbp === null) throw new Error('Your twin needs a baseline reading before simulating.');
-      if (Number(sbp) !== Math.round(Number(baseSbp))) changes.push({ parameter: 'sbp', mode: 'set', value: Number(sbp) });
-      if (baseDbp !== undefined && baseDbp !== null && Number(dbp) !== Math.round(Number(baseDbp))) {
-        changes.push({ parameter: 'dbp', mode: 'set', value: Number(dbp) });
+      if (sbpValue !== '' && Number(sbpValue) !== Math.round(Number(baseSbp))) {
+        changes.push({ parameter: 'sbp', mode: 'set', value: Number(sbpValue) });
       }
-      if (baseHr !== undefined && baseHr !== null && Number(heartRate) !== Math.round(Number(baseHr))) {
-        changes.push({ parameter: 'heart_rate', mode: 'set', value: Number(heartRate) });
+      if (dbpValue !== '' && baseDbp !== undefined && baseDbp !== null && Number(dbpValue) !== Math.round(Number(baseDbp))) {
+        changes.push({ parameter: 'dbp', mode: 'set', value: Number(dbpValue) });
       }
-      if (strokeVolume && baseSv !== undefined && baseSv !== null && Number(strokeVolume) !== Math.round(Number(baseSv))) {
-        changes.push({ parameter: 'stroke_volume_ml', mode: 'set', value: Number(strokeVolume) });
+      if (heartRateValue !== '' && baseHr !== undefined && baseHr !== null && Number(heartRateValue) !== Math.round(Number(baseHr))) {
+        changes.push({ parameter: 'heart_rate', mode: 'set', value: Number(heartRateValue) });
+      }
+      if (strokeVolumeValue !== '' && baseSv !== undefined && baseSv !== null && Number(strokeVolumeValue) !== Math.round(Number(baseSv))) {
+        changes.push({ parameter: 'stroke_volume_ml', mode: 'set', value: Number(strokeVolumeValue) });
       }
       if (changes.length === 0) throw new Error('Change at least one parameter to run a simulation.');
       const result = await runWhatIf(patientId, changes);
@@ -107,7 +105,7 @@ export function WhatIfScreen(_props: Props) {
     chatMutation.mutate(text);
   };
 
-  const baselinePressure = (scenario?.baseline as any)?.pressures || {};
+  const baselinePressure = ((scenario?.baseline as any)?.pressures || {}) as Record<string, number>;
   const scenarioPressure = (scenario?.scenario as any)?.pressures || {};
 
   return (
@@ -119,8 +117,7 @@ export function WhatIfScreen(_props: Props) {
         <View style={{ minHeight: 40 }}>
           {chat.length === 0 ? (
             <AppText variant="small" color={colors.muted} style={{ lineHeight: 19 }}>
-              Try: "What if my blood pressure were 120/80?" or "Show my current summary." Medication and diagnosis
-              questions return a safe unsupported response.
+              {'Try: "What if my blood pressure were 120/80?" or "Show my current summary." Medication and diagnosis questions return a safe unsupported response.'}
             </AppText>
           ) : (
             chat.map((entry, index) => (
@@ -169,12 +166,12 @@ export function WhatIfScreen(_props: Props) {
           ))}
         </View>
         <View style={{ flexDirection: 'row', gap: spacing.sm }}>
-          <TextField label="SBP (mmHg)" value={sbp} onChangeText={setSbp} keyboardType="number-pad" containerStyle={{ flex: 1 }} />
-          <TextField label="DBP (mmHg)" value={dbp} onChangeText={setDbp} keyboardType="number-pad" containerStyle={{ flex: 1 }} />
+          <TextField label="SBP (mmHg)" value={sbpValue} onChangeText={setSbp} keyboardType="number-pad" containerStyle={{ flex: 1 }} />
+          <TextField label="DBP (mmHg)" value={dbpValue} onChangeText={setDbp} keyboardType="number-pad" containerStyle={{ flex: 1 }} />
         </View>
         <View style={{ flexDirection: 'row', gap: spacing.sm }}>
-          <TextField label="Heart rate (bpm)" value={heartRate} onChangeText={setHeartRate} keyboardType="number-pad" containerStyle={{ flex: 1 }} />
-          <TextField label="Stroke volume (mL)" value={strokeVolume} onChangeText={setStrokeVolume} keyboardType="number-pad" containerStyle={{ flex: 1 }} />
+          <TextField label="Heart rate (bpm)" value={heartRateValue} onChangeText={setHeartRate} keyboardType="number-pad" containerStyle={{ flex: 1 }} />
+          <TextField label="Stroke volume (mL)" value={strokeVolumeValue} onChangeText={setStrokeVolume} keyboardType="number-pad" containerStyle={{ flex: 1 }} />
         </View>
         {error ? (
           <AppText variant="small" color={colors.danger} style={{ marginBottom: spacing.sm }}>
@@ -225,8 +222,8 @@ export function WhatIfScreen(_props: Props) {
               <AppText variant="h3" style={{ marginBottom: spacing.sm }}>
                 Aortic pressure P(t)
               </AppText>
-              {chart.series.map((item) => (
-                <View key={item.name || String(Math.random())} style={{ marginBottom: spacing.md }}>
+              {chart.series.map((item, index) => (
+                <View key={item.name || 'series-' + String(index)} style={{ marginBottom: spacing.md }}>
                   <AppText variant="tiny" color={colors.muted} style={{ marginBottom: 3 }}>
                     {item.name === 'scenario' ? 'Scenario' : 'Baseline'}
                   </AppText>
@@ -239,4 +236,10 @@ export function WhatIfScreen(_props: Props) {
       ) : null}
     </Screen>
   );
+}
+
+function roundText(value: unknown): string {
+  if (value === undefined || value === null) return '';
+  const number = Number(value);
+  return Number.isNaN(number) ? '' : String(Math.round(number));
 }

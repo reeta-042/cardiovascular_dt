@@ -15,7 +15,7 @@ export function sendAssistantMessage(patientId: string, text: string): Promise<A
 
 export function runWhatIf(
   patientId: string,
-  changes: Array<{ parameter: string; mode: 'set' | 'change'; value: number | boolean }>,
+  changes: { parameter: string; mode: 'set' | 'change'; value: number | boolean }[],
   combineWithPrevious = false,
 ): Promise<WhatIfScenario> {
   return request('/patients/' + patientId + '/what-if', {

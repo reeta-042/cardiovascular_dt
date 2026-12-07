@@ -3,7 +3,7 @@ import { View } from 'react-native';
 import { useQuery } from '@tanstack/react-query';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { getAudit } from '../../api/patients';
-import { colors, spacing } from '../../theme';
+import { colors } from '../../theme';
 import { AppText, Badge, Card, EmptyState, ErrorBlock, LoadingBlock, Screen } from '../../components/ui';
 import { formatDateTime } from '../../lib/format';
 import type { TriageStackParamList } from '../../navigation/types';

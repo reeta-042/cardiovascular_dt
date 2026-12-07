@@ -5,7 +5,7 @@ import * as DocumentPicker from 'expo-document-picker';
 import { createEhrPrior, predict, uploadEhrDocument } from '../../api/patients';
 import { ApiError } from '../../api/client';
 import { useAuthStore } from '../../store/authStore';
-import { colors, radius, spacing } from '../../theme';
+import { colors, spacing } from '../../theme';
 import { AppText, Badge, Button, Card, KeyValue, Screen } from '../../components/ui';
 
 interface Props {

@@ -4,7 +4,7 @@ import { useQuery } from '@tanstack/react-query';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { listPatientDevices } from '../../api/devices';
 import { useAuthStore } from '../../store/authStore';
-import { colors, radius, spacing } from '../../theme';
+import { colors, spacing } from '../../theme';
 import { AppText, Badge, Button, Card, Screen, SectionHeader } from '../../components/ui';
 import { relativeTime } from '../../lib/format';
 import type { WearableStackParamList } from '../../navigation/types';
