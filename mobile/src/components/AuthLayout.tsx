@@ -2,7 +2,7 @@ import React from 'react';
 import { KeyboardAvoidingView, Platform, ScrollView, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
-import { colors, spacing } from '../theme';
+import { colors, fonts, spacing } from '../theme';
 import { AppText } from './ui';
 import { BrandMark } from './BrandMark';
 import { PulseTrace } from './PulseTrace';
@@ -46,7 +46,7 @@ export function AuthLayout({
             <View style={{ marginTop: spacing.xxl }}>
               <AppText
                 style={{
-                  fontFamily: 'InstrumentSerif_400Regular',
+                  fontFamily: fonts.serif,
                   fontSize: 46,
                   lineHeight: 48,
                   letterSpacing: -0.8,
@@ -57,7 +57,7 @@ export function AuthLayout({
                 {accent ? (
                   <AppText
                     style={{
-                      fontFamily: 'InstrumentSerif_400Regular_Italic',
+                      fontFamily: fonts.serifItalic,
                       fontSize: 46,
                       lineHeight: 48,
                       letterSpacing: -0.8,

@@ -2,7 +2,7 @@
 
 React Native / Expo client for CardioTwin. This branch starts with the Expo-first
 milestone: full navigation, auth, patient and clinician flows, REST integration,
-Deep links, charts and the live WebSocket viewer.
+deep links, charts and the live WebSocket viewer.
 
 Native Bluetooth is deliberately deferred to the prebuild milestone.
 
@@ -11,22 +11,46 @@ Native Bluetooth is deliberately deferred to the prebuild milestone.
 ```bash
 cd mobile
 npm install
-cp .env.example .env    # set EXPO_PUBLIC_API_BASE_URL
+cp .env.example .env    # optional; defaults to the deployed API
 npm start
 ```
 
 Then press `a` (Android), `i` (iOS, macOS), or scan the QR with Expo Go.
-Expo Go is enough for everything except BLE capture.
+Expo Go is enough for the JavaScript flows. Native config, a release-like build
+and BLE capture need a development or preview build.
+
+The app now ships with `expo-dev-client`. To force Expo Go for JS-only work:
+
+```bash
+npx expo start --go
+```
 
 ## Environment
 
 | Variable | Purpose |
 | --- | --- |
-| `EXPO_PUBLIC_API_BASE_URL` | FastAPI base URL, e.g. `https://cardiotwin.onrender.com` |
+| `EXPO_PUBLIC_API_BASE_URL` | FastAPI base URL, e.g. `https://cardiovascular-dt.onrender.com` |
 | `EXPO_PUBLIC_WS_BASE_URL` | Optional WebSocket base; defaults to the API URL with ws/wss |
 
 Use `10.0.2.2` instead of `127.0.0.1` on the Android emulator. A physical device
-needs your machine's LAN IP or the deployed backend.
+needs your machine's LAN IP or the deployed backend. `EXPO_PUBLIC_*` values are
+embedded in the bundle at build time and are not secret.
+
+## Build
+
+The app is configured for EAS Build. `ios/` and `android/` are generated and
+git-ignored; never edit them by hand. `eas.json` defines `development`,
+`preview` and `production` profiles, with the preview/production API URL baked
+in.
+
+The first build has not been run. Follow **[BUILD.md](./BUILD.md)** for the
+checklist, project linking, credentials and the exact commands.
+
+Quick reference once the project is linked:
+
+```bash
+npx eas-cli@latest build --platform android --profile preview
+```
 
 ## What is implemented
 
@@ -65,9 +89,20 @@ needs your machine's LAN IP or the deployed backend.
 3. **Push notifications** - for red-flag alerts and clinician assignments.
 4. **Automated tests** - React Query hooks and CTB1 encoder unit tests.
 
+## Brand assets
+
+Icons and the splash mark are generated from one geometry:
+
+```bash
+python scripts/generate-brand-assets.py
+```
+
+Requires Pillow. `assets/icon.png` is RGB with no alpha; the splash and adaptive
+foreground are transparent.
+
 ## Structure
 
-```
+```text
 src/
   api/          client (JWT refresh, StageError), auth, patients, hospitals, devices, assistant
   store/        auth session, deep-link code

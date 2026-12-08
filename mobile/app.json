@@ -4,19 +4,26 @@
     "slug": "cardiotwin",
     "scheme": "cardiotwin",
     "version": "1.0.0",
+    "description": "A cardiovascular digital twin for patients and their care teams.",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
+    "backgroundColor": "#F2EFE8",
+    "primaryColor": "#D3283C",
     "ios": {
       "supportsTablet": true,
-      "bundleIdentifier": "com.cardiotwin.app"
+      "bundleIdentifier": "com.cardiotwin.app",
+      "buildNumber": "1",
+      "config": {
+        "usesNonExemptEncryption": false
+      }
     },
     "android": {
       "package": "com.cardiotwin.app",
+      "versionCode": 1,
       "adaptiveIcon": {
-        "backgroundColor": "#E6F4FE",
+        "backgroundColor": "#131418",
         "foregroundImage": "./assets/android-icon-foreground.png",
-        "backgroundImage": "./assets/android-icon-background.png",
         "monochromeImage": "./assets/android-icon-monochrome.png"
       },
       "predictiveBackGestureEnabled": false
@@ -26,10 +33,21 @@
     },
     "plugins": [
       "expo-secure-store",
+      "expo-system-ui",
       [
         "expo-camera",
         {
-          "cameraPermission": "CardioTwin uses the camera to scan hospital link QR codes."
+          "cameraPermission": "CardioTwin uses the camera to scan hospital link QR codes.",
+          "recordAudioAndroid": false
+        }
+      ],
+      [
+        "expo-splash-screen",
+        {
+          "backgroundColor": "#15161B",
+          "image": "./assets/splash-icon.png",
+          "imageWidth": 180,
+          "resizeMode": "contain"
         }
       ]
     ]

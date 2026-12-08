@@ -608,7 +608,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     paddingVertical: 14,
     fontSize: 15,
-    fontFamily: 'PlusJakartaSans_400Regular',
+    fontFamily: typography.body.fontFamily,
     color: colors.ink,
   },
   empty: {
