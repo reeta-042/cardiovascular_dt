@@ -1,4 +1,4 @@
-# CardioSynx (CardioTwin)
+# CardioSynx
 
 **Affordable, offline-capable cardiovascular monitoring and risk triage built for everyday clinics and working families—without needing luxury smartwatches or constant internet.**
 
@@ -143,4 +143,4 @@ pytest tests/api/
 - On the held-out real split (`docs/validation_status.md`), the serving BP/HR bridge achieves **`10.63 mmHg` patient RMSE** (vs `11.08 mmHg` baseline) and **`r = 0.957` heart-rate correlation**.
 - On the paired `120`-patient (`359`-visit) synthetic cohort baseline, combining EHR priors with sensor waveforms reduces mean BP RMSE from `39.21 mmHg` (prior-only) and `28.38 mmHg` (retrained sensor-only) down to **`25.30 mmHg`** (Bayesian fusion) and **`17.40 mmHg`** (`PriorAwareFeatureBackbone`).
 
-> *Disclaimer: CardioSynx / CardioTwin is a research and clinical decision-support system. Latent hemodynamic parameters ($R, C, \text{SV}$) remain unvalidated research estimates, and final diagnostic or therapeutic decisions always rest with a licensed physician.*
+> *Disclaimer: CardioSynx is a research and clinical decision-support system. Latent hemodynamic parameters remain unvalidated research estimates, and final diagnostic or therapeutic decisions always rest with a licensed physician.*
