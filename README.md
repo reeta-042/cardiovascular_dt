@@ -1,221 +1,146 @@
-# CardioTwin (CardioSynx)
+# CardioSynx (CardioTwin)
 
-**CardioTwin** is an advanced, non-invasive cardiovascular digital-twin platform engineered to make patient-specific hemodynamic state estimation continuous, explainable, and clinically actionable between physical hospital visits.
+**Affordable, offline-capable cardiovascular monitoring and risk triage built for everyday clinics and working families—without needing luxury smartwatches or constant internet.**
+
+CardioSynx connects a low-cost (`<$60`) portable ECG/PPG sensor box to an event-based cardiovascular **Digital Twin** backend. It tracks how a patient's heart and blood vessels change over time, helps community clinics manage routine hypertension locally, and automatically prepares detailed consultation dossiers for scarce cardiologists when risk climbs.
 
 ---
 
-## 1. System Architecture & Mathematical Foundations
+## 1. The Bigger Picture: Why CardioSynx Exists
 
-CardioTwin integrates wearable electrophysiological waveforms (ECG/PPG), electronic health records (EHR), biophysical differential equation solvers, and Bayesian uncertainty estimation to continuously maintain a patient's cardiovascular digital twin.
+Globally, cardiovascular diseases (CVDs) are the leading cause of death, with **over 75% of all CVD deaths occurring in low- and middle-income countries** (WHO) and CVDs driving roughly **38% of non-communicable disease deaths in Africa**. In Nigeria, hypertension acts as a silent crisis:
 
+- Roughly **1 in 3 adults** lives with high blood pressure, yet **fewer than half** know they have it and only around **1 in 10** has it under control.
+- Clinic visits cost money families cannot easily spare, diagnostic tools are scarce at local centres, and **nobody really knows what is happening inside their body until a sudden breakdown**—often hitting working-age breadwinners and devastating household income.
+- Nigeria has roughly **400–500 cardiologists serving over 220 million people** (about **1 cardiologist per 400,000–500,000 people**), mostly concentrated in urban hospitals.
+
+![Closing Nigeria's Hypertension and Specialist Care Gap](assets/fig1_care_gap_vs_cardiosynx.png)
+
+---
+
+## 2. The Plot of the Solution
+
+Instead of asking everyday citizens to buy `$300–$800` smartwatches or navigate complex apps alone, CardioSynx fits directly into the **community health pipeline**:
+
+1. **A Small `<$60` Portable Sensor Box (Not a Watch):** Built around an `ESP32` microcontroller, `AD8232` Lead-I ECG front end, and `MAX30100/MAX30102` PPG/SpO2 optical sensors (`125 Hz`). It works **both online and offline**, storing captures locally during power or network dropouts and syncing once reconnected.
+2. **Community & Primary Care Screening:** Community Health Workers (CHWs) and clinic nurses record a short sensor capture alongside simple vitals/checkup fields—serving both older adults and younger working-age patients right at local Primary Health Care (PHC) centres.
+3. **An Event-Based Heart Digital Twin (`CardioTwin`):** Every checkup appends a calibrated cardiovascular state update to the patient's chronological event timeline, helping care teams track changes alongside medications, diet/lifestyle habits, and disease progression.
+4. **Risk-Based Task-Sharing:** Stable, low-risk patients stay safely managed at local clinics using standardized protocols, while high-risk or worsening cases automatically generate a **Specialist Cardiologist Consultation Dossier** so specialists can intervene immediately without starting from zero.
+
+![CardioSynx Implementation Plan: Community Clinic to Specialist](assets/fig2_implementation_pipeline.png)
+
+---
+
+## 3. Core Science & Formulas (Kept Simple)
+
+CardioSynx avoids black-box guessing by combining lightweight neural inference with classical arterial physics and probability.
+
+### Arterial Hemodynamics (2-Element Windkessel Model)
+
+Continuous blood pressure $P(t)$ inside the arteries is modeled like a hydraulic circuit driven by ventricular blood flow $Q(t)$:
+
+$$
+C \frac{dP(t)}{dt} + \frac{P(t)}{R} = Q(t)
+$$
+
+- **$R$ (Systemic Vascular Resistance):** How narrow or constricted the small blood vessels are ($\text{mmHg}\cdot\text{s}/\text{mL}$).
+- **$C$ (Arterial Compliance):** How elastic or stiff the major arterial walls are ($\text{mL}/\text{mmHg}$).
+- **$\text{HR}$ & $\text{SV}$ (Heart Rate & Stroke Volume):** How fast the heart beats ($\text{bpm}$) and how much blood it pumps per beat ($\text{mL}$), which shape inflow $Q(t)$.
+
+Integrating this equation deterministically produces exact systolic ($\text{SBP}$), diastolic ($\text{DBP}$), mean arterial ($\text{MAP}$), and pulse pressure ($\text{PP} = \text{SBP} - \text{DBP}$).
+
+### Quality-Weighted Bayesian Fusion
+
+Instead of blindly averaging clinical records with wearable waveforms, CardioSynx combines the EHR clinical prior $(\mu_p, \Sigma_p)$ and sensor observation $(\mu_s, \Sigma_s)$ weighted by their recorded signal quality $q_p, q_s \in [0, 1]$:
+
+$$
+\Sigma_{\text{post}}^{-1} = q_p \Sigma_p^{-1} + q_s \Sigma_s^{-1}, \qquad
+\mu_{\text{post}} = \Sigma_{\text{post}}\!\left(q_p \Sigma_p^{-1}\mu_p + q_s \Sigma_s^{-1}\mu_s\right)
+$$
+
+When both sources are trustworthy, uncertainty shrinks cleanly; when a sensor clip slips ($q_s < 0.05$), noisy data is safely ignored rather than corrupting the twin.
+
+### Safety First: The MoBayes Separation Principle
+
+- **Code computes all clinical math:** Neural models, Bayesian fusion, Windkessel ODE integration, and ACC/AHA risk rules always execute first.
+- **Language models only translate verified numbers:** Patient summaries, assistant *"what-if"* replies, and cardiologist consult notes pass through a closed **Numeric Claim Verifier** (`app/services/claim_verifier.py`). If an LLM ever invents or alters even a single number—or if the API is unreachable—the system seamlessly falls back to verified deterministic text.
+
+![Inside CardioSynx: Three Core Technical Modules and Safety Contracts](assets/fig4_module_pipeline_mobayes.png)
+
+---
+
+## 4. What Was Done to Make It Practical & Cloud-Ready
+
+A lot of targeted engineering went into turning research scripts into a deployable, low-cost medical backend:
+
+- **Fits Under `512 MB` Cloud Free Tiers (`~178 MB` RAM):** Models are trained in MindSpore (`training/models.py`) and exported to verified pure-NumPy `.npz` weights (`scripts/export_numpy_weights.py`, matching MindSpore within `max_rel_diff` $\le 2.48 \times 10^{-5}$). Enabling `CARDIOTWIN_SLIM_MODE=true` skips loading heavy ML/OCR libraries at runtime, dropping server RSS from `335.5 MB` down to `178.1 MB`.
+- **Hosted LLM + Deterministic Fallback (Zero Local GPU Needed):** Added `OpenAICompatibleClient` in `agents/agent_two.py` (tested live with Groq `qwen/qwen3.8-27b`) with automatic schema/reasoning fallback, `<think>` tag stripping, and safe deterministic fallback when `OLLAMA_ENABLED=false`.
+- **Clean Structured Clinic Onboarding:** Clinics and mobile apps can submit clean structured vitals/labs JSON directly (`POST /ehr/records`) without requiring heavy server-side OCR (`EasyOCR` / `Tesseract`) in production.
+- **Multi-Tenant Clinical Operations:** Includes JWT + RBAC isolation, hospital link codes, ACC/AHA hypertension triage (`GET /hospitals/{id}/triage`), longitudinal `24h`/`7d`/`30d` vitals trends, bidirectional WebSocket telemetry (`/ws/telemetry/{patient_id}`), and AES-256-GCM raw packet encryption hooks (`OBS` / `S3`).
+- **Huawei Cloud & Render Portability:** Ready for containerized **Huawei Cloud** deployment (`WAF` $\to$ `APIG` $\to$ `CCE`/`SWR` + `RDS PostgreSQL` + `DCS Redis` + `OBS` + `ModelArts`, detailed in `docs/deployment_plan.md`) as well as lightweight **Render + Neon PostgreSQL** hosting (`render.yaml`, `requirements-render.txt`).
+
+![CardioSynx Technical Architecture and Huawei Cloud Topology](assets/fig3_technical_architecture.png)
+
+---
+
+## 5. Quick Guide to What Is in This Repository
+
+| Folder | What It Contains |
+| :--- | :--- |
+| `app/` | FastAPI application, routers (`auth`, `hospitals`, `patients`, `devices`, `edge`, `assistant`, `telemetry`), SQLAlchemy models, RBAC, and service layer |
+| `sensor/` | Binary `CTB1` packet codec, signal validation/auto-decimation, synthetic ECG/PPG generator, and 12-feature morphological/PTT extractor |
+| `ehr/` | Structured EHR compiler, optional OCR engines (lazy-loaded), data-quality rules, and Bayesian prior builder |
+| `fusion/` | Quality-weighted Gaussian precision fusion (`bayesian_fusion.py`) and output schemas |
+| `physiology/` | Exact 2-element numerical Windkessel ODE solver and differentiable consistency loss |
+| `twin/` | Event-sourced longitudinal Digital Twin engine, state schema, state filter, prognostic metrics, and analysis/report builder |
+| `agents/` | `AgentTwo` intent router + `DispatchGuard`, `OpenAICompatibleClient` / `OllamaClient`, and `AgentOne` explanation layer |
+| `training/` | MindSpore 2.9 training pipelines (`FeatureBackbone`, `PriorAwareFeatureBackbone`, `SurrogateNet`), grouped splits, and conformal calibration |
+| `deployment/` | Runtime configuration, SHA-256 artifact manifest/fetcher, OBS/S3 raw-packet encrypted store, and `/health/live` + `/health/ready` checks |
+| `migrations/` | Alembic PostgreSQL schema migrations (`postgres://` and `postgresql://` supported) |
+| `scripts/` | Weight export (`export_numpy_weights.py`), end-to-end HTTP + WebSocket smoke test (`docker_smoke_test.py`), and ignore/security checks |
+| `tests/` | `430+` automated unit, domain, API, database, security, and regression tests |
+| `assets/` | Visual architecture, clinical impact, and pipeline explainability diagrams used in this README |
+
+---
+
+## 6. Quick Start & Verification
+
+### Run Locally (Slim 512 MB Mode — No Docker Needed)
+```powershell
+pip install -r requirements-render.txt
+
+$env:CARDIOTWIN_SLIM_MODE="true"
+$env:CARDIOTWIN_INFERENCE_BACKEND="numpy"
+$env:CARDIOTWIN_MODEL_DIR="."
+$env:CARDIOTWIN_AUTH_REQUIRED="true"
+$env:CARDIOTWIN_JWT_SECRET="local-dev-secret"
+
+uvicorn app.main:app --host 127.0.0.1 --port 8000 --workers 1
 ```
-┌────────────────────────────────────────────────────────────────────────┐
-│                   HARDWARE & DATA ACQUISITION LAYER                    │
-│                                                                        │
-│   AD8232 (ECG)          MAX30100/MAX30102 (PPG)      SpO2 & Body Temp  │
-│  (Analog Lead-I)           (Red & IR Optical)          (MAX30102 /     │
-│         │                          │                   Thermistor)     │
-│         └───────────┬──────────────┘                        │          │
-│                     ▼                                       │          │
-│        ESP32 Edge Microcontroller                           │          │
-│      - Hardware Timer Sampling: 125 Hz                      │          │
-│      - Synchronous Framing: 30s Chunks                      │          │
-│      - Binary Packet Serialization: "CTB1"                  │          │
-└─────────────────────┬───────────────────────────────────────┼──────────┘
-                      │                                       │
-                      ▼                                       │
-┌────────────────────────────────────────────────────────┐    │
-│                  EDGE / APP TRANSPORT                  │    │
-│                                                        │    │
-│   Mobile App (Flutter / React Native)                  │    │
-│   - Receives BLE packets from ESP32                    │    │
-│   - Bridges to Cloud via HTTPS Chunk or WebSocket Stream    │
-└─────────────────────┬───────────────────────────────────────┼──────────┘
-                      │                                       │
-                      ▼                                       ▼
-┌────────────────────────────────────────────────────────────────────────┐
-│                      HUAWEI CLOUD BACKEND LAYER                        │
-│                                                                        │
-│  1. Ingestion & Validation (`sensor/binary_packet.py`):                │
-│     - Validates Magic `CTB1`, checksums, and 125 Hz sample rates.      │
-│     - Extracts synchronized ECG & PPG arrays.                          │
-│                                                                        │
-│  2. Feature Extraction (`sensor/feature_extraction.py`):               │
-│     - Computes Pulse Transit Time (PTT) between R-peak and PPG foot.   │
-│     - Extracts 12 morphological features (augmentation index, dicrotic │
-│       notch, crest time, pulse width, heart rate variability).         │
-│     - Vital signs (SpO2, Temp) stored in Patient Vitals Log.           │
-│                                                                        │
-│  3. Model Inference (`training/models.py` - `cardiosynx.ckpt`):         │
-│     - 21D Input: [12 Waveform Features + 4 EHR Means + 4 EHR Sigmas    │
-│                   + 1 EHR Prior Quality]                               │
-│     - Predicts 4-parameter latent state: θ = [R, C, HR, SV]            │
-│                                                                        │
-│  4. 0D Windkessel ODE Solver (`physiology/numerical_windkessel.py`):   │
-│     - Solves: C · dP/dt + P/R = Q(t)                                   │
-│     - Reconstructs continuous aortic pressure curve.                   │
-│     - Exact calculation of SBP, DBP, MAP, PP.                          │
-│                                                                        │
-│  5. MoBayes Clinical Reasoning & Verbalizer (`twin/analysis_layer.py`): │
-│     - Tier 1: Deterministic Physics & Bayesian State Tracking          │
-│     - Tier 2: Deterministic Guidelines Engine (AHA/ACC, ESC, Red Flags)│
-│     - Tier 3: Audience-Specific Verbalizer (Patient / Clinician / MD)  │
-└────────────────────────────────────────────────────────────────────────┘
+Then open `http://127.0.0.1:8000/docs` for the interactive API docs, or run the live smoke test against local or Render:
+```powershell
+$env:CARDIOTWIN_API_URL="http://127.0.0.1:8000"
+python -m scripts.docker_smoke_test
 ```
 
-### The 2-Element Windkessel Differential Equation
-Continuous aortic pressure $P(t)$ is modeled as a resistive-capacitive circuit coupled to ventricular ejection $Q(t)$:
-$$C \frac{dP(t)}{dt} + \frac{P(t)}{R} = Q(t)$$
-where:
-- $R$: Systemic Vascular Resistance ($\text{mmHg}\cdot\text{s}/\text{mL}$)
-- $C$: Total Arterial Compliance ($\text{mL}/\text{mmHg}$)
-- $\text{HR}$: Heart Rate ($\text{bpm}$)
-- $SV$: Stroke Volume ($\text{mL}$)
-
-Exact numerical integration provides systolic ($P_{\max}$), diastolic ($P_{\min}$), mean arterial pressure ($\text{MAP}$), and pulse pressure ($\text{PP} = \text{SBP} - \text{DBP}$).
-
----
-
-## 2. Multi-Tier MoBayes Clinical Architecture
-
-CardioTwin strictly adheres to the **MoBayes Separation Principle** (*Kesmen et al., arXiv:2604.20022*): **deterministic mathematical solvers and clinical guideline rules always run first; language models (SLMs/LLMs) act strictly as secondary verbalizers**.
-
-```
-                           ┌────────────────────────┐
-                           │   Digital Twin State   │
-                           │ θ = [R, C, HR, SV]     │
-                           └───────────┬────────────┘
-                                       │
-                                       ▼
-                     ┌──────────────────────────────────┐
-                     │ Deterministic Biophysical Solver │
-                     │ Exact SBP, DBP, MAP, PP          │
-                     └──────────┬────────────┬──────────┘
-                                │            │
-            ┌───────────────────┘            └──────────────────┐
-            ▼                                                   ▼
-┌───────────────────────┐                           ┌────────────────────────┐
-│ Tier 1: Patient Layer │                           │ Tier 2: Clinician      │
-│ - 8th-grade reading   │                           │ - Windkessel R, C, SV  │
-│ - Non-medical terms   │                           │ - Arterial stiffness   │
-│ - DASH Diet & sodium  │                           │ - Model caveats        │
-│ - Red flag triggers   │                           │ - What-if simulation   │
-└───────────────────────┘                           └───────────┬────────────┘
-                                                                │
-                                                                ▼
-                                                    ┌────────────────────────┐
-                                                    │ Tier 3: Cardiologist   │
-                                                    │ - 24h Diurnal dipping  │
-                                                    │ - PTT wave dynamics    │
-                                                    │ - CKD-EPI eGFR & ASCVD │
-                                                    │ - Promoted simulations │
-                                                    │ - CDS consult note     │
-                                                    └────────────────────────┘
-```
-
-- **Tier 1 (Patient Summary)**: 8th-grade reading level, non-medical language, DASH dietary targets ($< 1500\text{ mg/day}$ sodium limit), aerobic activity guidance, and calm red-flag escalation warnings.
-- **Tier 2 (Clinician Summary & What-If Simulations)**: Technical hemodynamics, vascular compliance alert ($C < 0.8\text{ mL/mmHg}$), inverse Windkessel Levenberg-Marquardt solver, and scenario promotion workflow.
-- **Tier 3 (Specialist Cardiologist Dossier)**: End-of-day specialist consultation package (`GET /patients/{id}/cardiologist-dossier`) aggregating 24h circadian blood pressure dipping, PTT pulse wave dynamics, CKD-EPI 2021 race-free eGFR, 10-year ASCVD risk score, and promoted simulations.
-- **Numeric Claim Verifier (`app/services/claim_verifier.py`)**: Scans all natural language generated by Ollama/SLM. If even a single number deviates from the true mathematical output, the system discards the LLM text and falls back to deterministic rules.
-
----
-
-## 3. Real-Time Telemetry & Transport Layer
-
-- **Bi-directional WebSocket Telemetry (`/ws/telemetry/{patient_id}`)**:
-  - Connects wearable devices, mobile bridges, and live doctor monitoring dashboards.
-  - Supports role-based WebSocket sessions (`publisher` vs `subscriber`).
-  - Broadcasts raw synchronized ECG/PPG waveforms and instantaneous vitals.
-- **Auto-Decimation Safety Guard**:
-  - While hardware handles primary downsampling ($1000\text{ Hz} \to 125\text{ Hz}$), the backend automatically and safely decimates un-downsampled signals with zero CPU overhead for compliant packets.
-- **Historical Aggregate Trends (`GET /patients/{patient_id}/vitals/trends`)**:
-  - Aggregates multi-day telemetry into statistical buckets ($\text{min}, \text{mean}, \text{max}$) over `24h`, `7d`, and `30d` windows at hourly or daily resolution to feed mobile and web line charts.
-
----
-
-## 4. Hospital Tenancy, Triage & Doctor Pairing
-
-- **Cryptographic Hospital Link Codes (`/hospitals/{id}/link-codes`)**:
-  - Multi-use or single-use secure pairing codes with configurable TTL (e.g. 7 days).
-  - Enables patients to claim codes (`POST /users/link-hospital` or `/me/link-hospital`) and automatically assign their attending cardiologist.
-- **Real-Time Clinical Triage Engine (`GET /hospitals/{hospital_id}/triage`)**:
-  - Automatically sorts all hospital patients by ACC/AHA 2017 risk tiers:
-    - `Crisis`: $\text{SBP} \ge 180$ or $\text{DBP} \ge 120\text{ mmHg}$.
-    - `Stage 2`: $\text{SBP} \ge 140$ or $\text{DBP} \ge 90\text{ mmHg}$.
-    - `Stage 1`: $\text{SBP} \in [130, 140)$ or $\text{DBP} \in [80, 90)\text{ mmHg}$.
-    - `Elevated`: $\text{SBP} \in [120, 130)$ and $\text{DBP} < 80\text{ mmHg}$.
-    - `Normal`: $\text{SBP} < 120$ and $\text{DBP} < 80\text{ mmHg}$.
-  - Real-time arrhythmia threshold alerts (Tachycardia $> 120\text{ bpm}$, Bradycardia $< 45\text{ bpm}$) and stale vitals flags ($> 14\text{ days}$).
-
----
-
-## 5. Docker Deployment & Operations Guide
-
-### Prerequisites
-- Ubuntu 22.04 / 24.04 LTS (or Debian-based Linux)
-- Docker Engine $\ge 24.0$ with Docker Compose v2
-- Access to Docker Hub (for container image publishing)
-
-### Local Full-Stack Deployment
+### Run Full Docker Compose Stack (API + PostgreSQL + MinIO + Migrations)
 ```bash
-# 1. Clone repository and set environment variables
 cp .env.example .env
-
-# 2. Stage model artifacts
 ./scripts/stage_models.sh
-
-# 3. Start PostgreSQL, MinIO, API, and Alembic migrations
 docker compose up --build -d
 ```
 
-### Services Started:
-| Service | Container Port | Host Port | Purpose |
-| :--- | :---: | :---: | :--- |
-| `api` | `8000` | `8000` | CardioTwin FastAPI backend service |
-| `db` | `5432` | `5432` | PostgreSQL 16 durable patient store |
-| `minio` | `9000` / `9001` | `9000` / `9001` | S3-compatible encrypted object storage |
-| `migrate` | — | — | Runs `alembic upgrade head` before API starts |
-| `ollama` | `11434` | — | Optional local SLM (profile: `ollama`) |
-
-### Health Check Probes:
-- `GET /health/live`: Fast process liveness probe.
-- `GET /health/ready`: Validates PostgreSQL, MinIO, and model artifact readiness.
-- `GET /health`: Comprehensive JSON diagnostics of all internal components.
-
-### Build and Push to Docker Hub:
+### Run Automated Tests
 ```bash
-# Log in to Docker Hub
-docker login
-
-# Build multi-arch image and push to Docker Hub
-DOCKER_IMAGE=your-dockerhub-username/cardiotwin-api ./scripts/docker_push.sh
-```
-
----
-
-## 6. Local Testing & Verification
-
-Run the entire end-to-end test suite:
-```bash
-# Run all API, triage, assistant, dossier, and telemetry tests
+pytest tests/ehr/ tests/fusion/ tests/physiology/ tests/sensor/ tests/twin/
 pytest tests/api/
-
-# Run complete physiological digital twin and ODE Windkessel tests
-pytest tests/twin/
 ```
-
-*All 280+ tests run deterministically with zero mock leakage.*
 
 ---
 
-## 7. Research Citation & Disclaimer
+## 7. Validation Status & Disclaimer
 
-```bibtex
-@article{cardiotwin2026,
-  title={CardioTwin: A Continuous Cardiovascular Digital Twin with MoBayes Biophysical Grounding},
-  author={CardioTwin Research Team},
-  year={2026}
-}
-```
+- On the held-out real split (`docs/validation_status.md`), the serving BP/HR bridge achieves **`10.63 mmHg` patient RMSE** (vs `11.08 mmHg` baseline) and **`r = 0.957` heart-rate correlation**.
+- On the paired `120`-patient (`359`-visit) synthetic cohort baseline, combining EHR priors with sensor waveforms reduces mean BP RMSE from `39.21 mmHg` (prior-only) and `28.38 mmHg` (retrained sensor-only) down to **`25.30 mmHg`** (Bayesian fusion) and **`17.40 mmHg`** (`PriorAwareFeatureBackbone`).
 
-*Disclaimer: CardioTwin is designed for research and clinical decision support. Final diagnostic and therapeutic discretion rests strictly with the attending physician.*
+> *Disclaimer: CardioSynx / CardioTwin is a research and clinical decision-support system. Latent hemodynamic parameters ($R, C, \text{SV}$) remain unvalidated research estimates, and final diagnostic or therapeutic decisions always rest with a licensed physician.*
