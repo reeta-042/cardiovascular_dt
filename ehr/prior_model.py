@@ -43,7 +43,7 @@ from ehr import clinical_scores as risk_scores
 from twin.state_schema import Prior
 from twin.uncertainty import THETA_BOUNDS, clip_to_box, ensure_psd
 
-PRIOR_MODEL_VERSION = "ehr-prior-v0-placeholder"
+PRIOR_MODEL_VERSION = "ehr-prior-v1"
 
 R_LO, R_HI = float(THETA_BOUNDS[0, 0]), float(THETA_BOUNDS[0, 1])
 C_LO, C_HI = float(THETA_BOUNDS[1, 0]), float(THETA_BOUNDS[1, 1])

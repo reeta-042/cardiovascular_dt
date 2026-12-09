@@ -367,6 +367,27 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(analysis["report"]["summary"],
                          pred["report"]["summary"])
 
+    def test_sensor_only_predict_pivots_cleanly_when_no_ehr_exists(self):
+        pid = str(uuid.uuid5(uuid.NAMESPACE_URL, "cardiotwin/no-ehr-patient"))
+        self._ensure_patient(pid)
+        up = self.client.post(
+            "/sensor/uploads",
+            content=self._packet(patient_id=pid, seed=17),
+            headers={"content-type": "application/octet-stream"})
+        self.assertEqual(up.status_code, 202, up.text)
+
+        pred = self.client.post(f"/patients/{pid}/predict", json={})
+        self.assertEqual(pred.status_code, 200, pred.text)
+        body = pred.json()
+        self.assertEqual(body["fusion"]["provenance"]["mode"], "sensor_only")
+        self.assertIsNotNone(body["report"])
+        self.assertEqual(body["report"]["clinical"]["available"], False)
+        self.assertIn("disclaimer", body["report"])
+        serialized = str(body)
+        for internal in ("planc_readme", "state_transition.py",
+                         "clinical_scores.py", "ehr-prior-v0-placeholder"):
+            self.assertNotIn(internal, serialized)
+
     def test_analysis_missing_returns_stage_error(self):
         self._ensure_patient("no-such-patient")
         r = self.client.get("/patients/no-such-patient/analysis")

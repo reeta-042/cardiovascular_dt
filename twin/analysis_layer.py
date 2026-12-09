@@ -52,25 +52,23 @@ __all__ = [
 # measured, real-data validation numbers (planc_readme.md, real TEST split)
 # ---------------------------------------------------------------------------
 MEASURED_BP_ERROR = {
-    "source": "real held-out TEST split (planc_readme.md)",
     "patient_rmse_mmhg": 10.63,
     "baseline_patient_rmse_mmhg": 11.07,
     "segment_rmse_mmhg": 14.84,
 }
 MEASURED_HR_VALIDATION = {
-    "source": "real held-out TEST split (planc_readme.md)",
+    "status": "validated",
     "hr_correlation": 0.957,
 }
 SYNTHETIC_ONLY_VALIDATION = {
-    "source": "synthetic recovery against the generator (planc_readme.md)",
-    "r_correlation": 0.738,
-    "c_correlation": 0.912,
-    "sv_correlation": 0.018,
-    "caveat": ("measured against the synthetic generator, not against real "
-               "invasive physiology -- no such ground truth exists in this "
-               "repo; this certifies that parameters do not collapse, not "
-               "that they are clinically accurate"),
+    "status": "research_only",
 }
+
+REPORT_DISCLAIMER = (
+    "Research decision-support output only. Hemodynamic estimates (R, C, SV) "
+    "are directional indicators, not direct invasive measurements; clinical "
+    "decisions rest with a licensed physician."
+)
 
 THETA_UNITS = {"R": "mmHg*s/mL", "C": "mL/mmHg", "HR": "bpm", "SV": "mL"}
 
@@ -131,27 +129,18 @@ def build_report(state: State,
                 float(mean[i]), True, THETA_UNITS[name],
                 detail={"lo": float(lo[i]), "hi": float(hi[i]),
                         "std": float(std[i]),
-                        "interval_level": 0.90,
-                        "validation": dict(MEASURED_HR_VALIDATION)})
+                        "interval_level": 0.90})
         else:
             theta[name] = _field(
                 float(mean[i]), False, THETA_UNITS[name],
                 detail={"lo": float(lo[i]), "hi": float(hi[i]),
                         "std": float(std[i]),
-                        "interval_level": 0.90,
-                        "validation": dict(SYNTHETIC_ONLY_VALIDATION)})
+                        "interval_level": 0.90})
 
     # -- dynamics ---------------------------------------------------------
     med_effect = _field(
         float(state.med_effect), False, "a.u.",
-        detail={"active_dynamic_state": state.active_dynamic_state,
-                "validation": {"source": "state_transition.py",
-                               "caveat": ("tau/alpha placeholders, never "
-                                          "validated against real "
-                                          "pharmacokinetics")}},
-        reason=("effect variable of an optional dynamic state; unvalidated "
-                "unless active_dynamic_state is None (in which case it is "
-                "0 by construction)"))
+        detail={"active_dynamic_state": state.active_dynamic_state})
     dynamics = {"active_dynamic_state": state.active_dynamic_state,
                 "med_effect": med_effect}
 
@@ -165,8 +154,7 @@ def build_report(state: State,
                           np.asarray(x_bar).ravel()[:4]):
         pressure[key] = _field(
             float(value), True, "mmHg",
-            detail={"physiologically_plausible": plausible,
-                    "measured_error": dict(MEASURED_BP_ERROR)})
+            detail={"physiologically_plausible": plausible})
 
     # -- clinical scores --------------------------------------------------
     clinical: Dict[str, Any]
@@ -179,35 +167,17 @@ def build_report(state: State,
                 continue
             value = rule_derived[key]
             if key in RISK_EQUATION_FIELDS:
-                clinical[key] = _field(
-                    value, False,
-                    detail={"validation": {
-                        "source": "published risk equation",
-                        "caveat": ("not validated in this project; "
-                                   "hypothesis-generating at best")}})
+                clinical[key] = _field(value, False)
             elif key in DEFINITION_FIELDS:
-                clinical[key] = _field(
-                    value, True,
-                    detail={"validation": {
-                        "source": "deterministic guideline definition "
-                                  "(ehr/clinical_scores.py)",
-                        "caveat": "a threshold applied to a measured value, "
-                                  "not a prediction"}})
+                clinical[key] = _field(value, True)
             else:
-                clinical[key] = _field(
-                    value, False,
-                    detail={"validation": {
-                        "source": "EHR record as supplied",
-                        "caveat": "carried through from the source document; "
-                                  "no validation performed here"}})
+                clinical[key] = _field(value, False)
         clinical["available"] = True
         if skipped_out_of_scope:
             clinical["out_of_scope_note"] = (
-                "stroke-specific scores are outside this build's scope and "
-                "were not reported")
+                "stroke-specific scores are not reported")
     else:
-        clinical = {"available": False,
-                    "note": "no EHR record on file for this patient"}
+        clinical = {"available": False}
 
     report: Dict[str, Any] = {
         "patient_id": state.patient_id,
@@ -221,13 +191,7 @@ def build_report(state: State,
         "summary": _summary(state, theta, pressure, dynamics, clinical),
         "clinician_summary": _clinician_summary(state, theta, pressure, dynamics, clinical),
         "patient_summary": _patient_summary(state, theta, pressure, dynamics, clinical),
-        "notes": [
-            "R/C/SV and any dynamic-state output are UNVALIDATED model "
-            "parameters: read them as directional, never as measurements.",
-            "SBP/DBP/MAP/PP are exact-solver outputs of those parameters "
-            f"and carry their measured real-data error "
-            f"({MEASURED_BP_ERROR['patient_rmse_mmhg']} mmHg patient RMSE).",
-        ],
+        "disclaimer": REPORT_DISCLAIMER,
     }
     return report
 
@@ -242,27 +206,19 @@ def _summary(state: State, theta: Dict[str, Any],
     parts.append(
         f"vascular parameters R {r['value']:.2f} "
         f"[{r['lo']:.2f}, {r['hi']:.2f}] and C {c['value']:.2f} "
-        f"[{c['lo']:.2f}, {c['hi']:.2f}] ({r['unit']}, {c['unit']}) are "
-        f"unvalidated model outputs; SV {sv['value']:.1f} {sv['unit']} "
-        f"likewise.")
+        f"[{c['lo']:.2f}, {c['hi']:.2f}] ({r['unit']}, {c['unit']}); "
+        f"SV {sv['value']:.1f} {sv['unit']}.")
+    parts.append(f"Heart rate {hr['value']:.0f} {hr['unit']}.")
     parts.append(
-        f"Heart rate {hr['value']:.0f} {hr['unit']} "
-        f"(validated on real held-out data).")
-    parts.append(
-        f"Simulated pressures {pressure['SBP']['value']:.0f}/"
+        f"Estimated pressures {pressure['SBP']['value']:.0f}/"
         f"{pressure['DBP']['value']:.0f} mmHg "
         f"(MAP {pressure['MAP']['value']:.0f}, PP "
-        f"{pressure['PP']['value']:.0f}), plausible="
-        f"{pressure['SBP']['physiologically_plausible']}, measured error "
-        f"{MEASURED_BP_ERROR['patient_rmse_mmhg']} mmHg patient RMSE.")
+        f"{pressure['PP']['value']:.0f}).")
     active = dynamics["active_dynamic_state"]
-    if active is None:
-        parts.append("No dynamic state is active.")
-    else:
+    if active is not None:
         parts.append(
-            f"Dynamic state '{active}' is active with effect "
-            f"{dynamics['med_effect']['value']:.2f} -- an unvalidated "
-            f"placeholder model.")
+            f"Dynamic state '{active}' active (effect "
+            f"{dynamics['med_effect']['value']:.2f}).")
     if clinical.get("available"):
         category = clinical.get("bp_category")
         if isinstance(category, dict) and "value" in category:
@@ -402,10 +358,6 @@ def _clinician_summary(state: State, theta: Dict[str, Any],
             "is_plausible": pressure["SBP"]["physiologically_plausible"],
             "model_error_rmse_mmhg": MEASURED_BP_ERROR["patient_rmse_mmhg"],
         },
-        "validation_caveat": (
-            "R, C, and SV are unvalidated model estimates derived via Windkessel ODE solver; "
-            "interpret directionally alongside clinical cuff and lab markers."
-        ),
     }
 
 

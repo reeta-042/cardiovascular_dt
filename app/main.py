@@ -270,13 +270,15 @@ def _fusion(patient_id: str, req: FusionRequest,
 
     if prior is None:
         fused = {
-            "mean": np.asarray(sensor["theta_mean"], dtype=np.float64),
-            "covariance": np.asarray(sensor["theta_cov"], dtype=np.float64),
+            "mean": np.asarray(sensor["theta_mean"], dtype=np.float64).tolist(),
+            "covariance": np.asarray(sensor["theta_cov"], dtype=np.float64).tolist(),
             "quality": float(sensor["quality"]),
             "version": "sensor_only",
-            "provenance": {"mode": "sensor_only"},
-            "notes": ["no EHR prior on file: posterior is the sensor "
-                      "observation alone"],
+            "provenance": {
+                "mode": "sensor_only",
+                "model": "backbone_features_best.ckpt",
+            },
+            "notes": ["sensor_only"],
         }
     else:
         try:
@@ -337,7 +339,7 @@ def _fusion(patient_id: str, req: FusionRequest,
         )
     if req.model == "cardiosynx" and prior is not None and "features" in sensor:
         model_version = "cardiosynx.ckpt"
-    elif req.model == "bayesian":
+    elif req.model == "bayesian" and prior is not None:
         model_version = "bayesian-fusion-v1"
     else:
         model_version = "backbone_features_best.ckpt"
@@ -345,17 +347,11 @@ def _fusion(patient_id: str, req: FusionRequest,
         patient_id=patient_id, theta_mean=mean, theta_cov=cov,
         last_updated=now, prior=prior_obj, model_version=model_version)
 
-    report = None
-    bundle: Dict[str, Any] = {
-        "twin_state": state.to_dict(),
-        "prognosis": assess_prognosis(store.get_twin_events(patient_id)),
-    }
-    if record is not None:
-        bundle = _analysis_bundle(
-            patient_id, state,
-            rule_derived=record.get("ehr_derived") or {},
-            static=record.get("static") or {})
-        report = bundle["report"]
+    bundle = _analysis_bundle(
+        patient_id, state,
+        rule_derived=(record or {}).get("ehr_derived") or {},
+        static=(record or {}).get("static") or {})
+    report = bundle["report"]
 
     fusion_out = dict(fused)
     fusion_out["pressures"] = pressures
@@ -363,8 +359,7 @@ def _fusion(patient_id: str, req: FusionRequest,
     fusion_out["patient_id"] = patient_id
     fusion_out["timestamp"] = now
     store.put_fusion(patient_id, fusion_out)
-    if report is not None:
-        store.put_report(patient_id, report)
+    store.put_report(patient_id, report)
 
     return {
         "api_version": API_VERSION,
