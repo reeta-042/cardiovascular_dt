@@ -37,6 +37,12 @@ services:
         sync: false
       - key: GEMINI_THINKING_LEVEL
         value: low
+      - key: GROQ_API_KEY
+        sync: false
+      - key: LLM_API_URL
+        value: https://api.groq.com/openai/v1
+      - key: LLM_API_MODEL
+        value: qwen/qwen3.8-27b
       - key: LLM_API_TIMEOUT_S
         value: "15"
       - key: SMS_PROVIDER

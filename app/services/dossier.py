@@ -629,9 +629,9 @@ def _build_cardiologist_narrative(patient_id: str,
     else:
         impressions.append(f"3) Circadian status: {diurnal['circadian_pattern']}; baseline renal panel pending.")
     if promoted_scenarios:
+        briefs = "; ".join(_scenario_brief(sc).rstrip(".") for sc in promoted_scenarios[:3])
         impressions.append(
-            f"4) {len(promoted_scenarios)} clinician-promoted what-if scenario(s): "
-            + "; ".join(_scenario_brief(sc) for sc in promoted_scenarios[:3]) + "."
+            f"4) {len(promoted_scenarios)} clinician-promoted what-if scenario(s): {briefs}."
         )
     if accepted_recommendations:
         impressions.append(

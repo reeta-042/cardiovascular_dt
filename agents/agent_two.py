@@ -14,10 +14,12 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import queue
 import re
 import threading
+import time
 import urllib.error
 import urllib.request
 from urllib.parse import urlparse
@@ -391,6 +393,7 @@ class GeminiInteractionsClient(LLMClient):
                 "google-genai SDK is not installed; install `google-genai>=3.8.0`"
             ) from exc
         http_options = {
+            "api_version": "v1beta",
             "timeout": int(self.timeout * 1000),
             # Disable multi-attempt SDK backoff loops (default max_retries=4)
             # so callers fail over cleanly to deterministic mode within timeout.
@@ -485,7 +488,11 @@ class GeminiInteractionsClient(LLMClient):
                 if "automatic_continuation" in err_low and "automatic_continuation" in retried:
                     retried.pop("automatic_continuation", None)
                     changed = True
-                if ("schema" in err_low or "response_format" in err_low) and "response_format" in retried:
+                if (
+                    "schema" in err_low
+                    or "response_format" in err_low
+                    or "response_mime_type" in err_low
+                ) and ("response_format" in retried or "response_mime_type" in retried):
                     retried.pop("response_format", None)
                     retried.pop("response_mime_type", None)
                     changed = True
@@ -531,6 +538,68 @@ class GeminiInteractionsClient(LLMClient):
         if system:
             kwargs["system_instruction"] = system
         return self._call_interaction(kwargs)
+
+
+class FallbackLLMClient(LLMClient):
+    """Try ordered hosted LLM clients, failing over cleanly on LLMUnavailable.
+
+    Applies a short cooldown on a primary client that returns transient capacity
+    or timeout errors (503/429/timeout) so subsequent hops in the same user turn
+    route directly to the healthy backup without waiting twice.
+    """
+
+    def __init__(self, clients: list[LLMClient], primary_cooldown_s: float = 30.0):
+        if not clients:
+            raise ValueError("FallbackLLMClient requires at least one client")
+        self.clients = tuple(clients)
+        self.model = getattr(self.clients[0], "model", "")
+        self.primary_cooldown_s = max(0.0, float(primary_cooldown_s))
+        self._cooldown_until = 0.0
+        self._local = threading.local()
+
+    @property
+    def provider_name(self) -> str:
+        return str(
+            getattr(
+                self._local,
+                "last_provider",
+                getattr(self.clients[0], "provider_name", "llm_api"),
+            )
+        )
+
+    def _ordered(self) -> list[tuple[int, LLMClient]]:
+        indexed = list(enumerate(self.clients))
+        if len(indexed) > 1 and time.monotonic() < self._cooldown_until:
+            return indexed[1:] + indexed[:1]
+        return indexed
+
+    def _run(self, method: str, *args):
+        log = logging.getLogger("cardiotwin.llm")
+        errors: list[str] = []
+        for idx, client in self._ordered():
+            fn = getattr(client, method, None)
+            if fn is None:
+                continue
+            try:
+                out = fn(*args)
+                self._local.last_provider = getattr(client, "provider_name", "llm_api")
+                if idx == 0:
+                    self._cooldown_until = 0.0
+                return out
+            except LLMUnavailable as exc:
+                prov = getattr(client, "provider_name", type(client).__name__)
+                errors.append(f"{prov}: {exc}")
+                low = str(exc).lower()
+                if idx == 0 and any(tok in low for tok in ("503", "429", "timed out", "high demand", "unavailable")):
+                    self._cooldown_until = time.monotonic() + self.primary_cooldown_s
+                log.warning("LLM provider %s failed (%s); trying fallback", prov, str(exc)[:140])
+        raise LLMUnavailable(" | ".join(errors) or "no LLM provider available")
+
+    def complete_json(self, system: str, messages: list, schema: dict) -> str:
+        return self._run("complete_json", system, messages, schema)
+
+    def generate(self, prompt: str, system: str = "", temperature: float = 0.2) -> str:
+        return self._run("generate", prompt, system, temperature)
 
 
 class ScriptedClient(LLMClient):

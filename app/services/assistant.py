@@ -360,10 +360,14 @@ def _api_client() -> Any:
         )
     )
     if use_gemini:
-        key = gemini_key or generic_key
-        if not key or not str(key).strip():
+        key = str(gemini_key or generic_key or "").strip()
+        if not key:
             return None
-        from agents.agent_two import GeminiInteractionsClient
+        from agents.agent_two import (
+            FallbackLLMClient,
+            GeminiInteractionsClient,
+            OpenAICompatibleClient,
+        )
 
         model = (
             os.environ.get("GEMINI_MODEL")
@@ -375,16 +379,38 @@ def _api_client() -> Any:
             or settings.gemini_thinking_level
             or ""
         )
-        cache_key = ("gemini", str(key).strip(), str(model).strip(), float(timeout), thinking)
+        backup_key = str(generic_key or "").strip()
+        has_backup = (
+            provider == "auto"
+            and bool(backup_key)
+            and backup_key != key
+            and not is_gemini_model
+        )
+        backup_url = (os.environ.get("LLM_API_URL") or settings.llm_api_url) if has_backup else ""
+        backup_model = (model_env or settings.llm_api_model) if has_backup else ""
+        cache_key = (
+            "gemini", key, str(model).strip(), float(timeout), thinking,
+            backup_key, str(backup_url), str(backup_model),
+        )
         cached = _API_CLIENT_CACHE.get(cache_key)
         if cached is not None:
             return cached
-        client = GeminiInteractionsClient(
-            api_key=cache_key[1],
+        primary = GeminiInteractionsClient(
+            api_key=key,
             model=cache_key[2],
             timeout=cache_key[3],
             thinking_level=thinking or None,
         )
+        if has_backup:
+            secondary = OpenAICompatibleClient(
+                api_key=backup_key,
+                model=backup_model,
+                base_url=backup_url,
+                timeout=cache_key[3],
+            )
+            client: Any = FallbackLLMClient([primary, secondary])
+        else:
+            client = primary
         _API_CLIENT_CACHE[cache_key] = client
         return client
 
@@ -849,7 +875,8 @@ def _fallback_intent(text: str) -> Dict[str, Any]:
                         "value": float(sv.group(1))})
     if changes:
         return {"action": "what_if", "changes": changes}
-    if "what if" in lowered:
+    if ("what if" in lowered
+            or re.search(r"\b(blood pressure|pressure|bp|heart rate|hr|stroke volume)\b", lowered)):
         return {"action": "clarify",
                 "message": "What blood pressure, heart rate, or stroke volume "
                            "would you like to try?"}

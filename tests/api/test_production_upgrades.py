@@ -114,9 +114,12 @@ class ProductionUpgradesTests(unittest.TestCase):
                 calls.append(kwargs)
                 return types.SimpleNamespace(output_text=outputs.pop(0))
 
+        init_opts = []
+
         class _FakeGenAIClient:
-            def __init__(self, api_key=None):
+            def __init__(self, api_key=None, http_options=None):
                 self.api_key = api_key
+                init_opts.append(http_options)
                 self.interactions = _FakeInteractions()
 
         fake_genai = types.ModuleType("google.genai")
@@ -153,6 +156,8 @@ class ProductionUpgradesTests(unittest.TestCase):
             self.assertEqual(body["validation_status"]["claim_verification"], "passed")
 
         self.assertEqual(len(calls), 2)
+        self.assertTrue(init_opts and init_opts[0]["api_version"] == "v1beta")
+        self.assertEqual(init_opts[0]["retry_options"], {"attempts": 1})
         for kw in calls:
             self.assertIs(kw["store"], False)
             self.assertIs(kw["automatic_continuation"], False)
@@ -179,6 +184,72 @@ class ProductionUpgradesTests(unittest.TestCase):
             c.generate("hello")
         self.assertLess(time.perf_counter() - t0, 3.0)
         self.assertIn("timed out", str(ctx.exception))
+
+    def test_gemini_503_fails_over_automatically_to_groq(self):
+        gemini_attempts = []
+
+        class _OverloadedInteractions:
+            def create(self, **kwargs):
+                gemini_attempts.append(kwargs["model"])
+                raise RuntimeError("Error code: 503 - high demand")
+
+        class _OverloadedGenAIClient:
+            def __init__(self, api_key=None, http_options=None):
+                self.interactions = _OverloadedInteractions()
+
+        fake_genai = types.ModuleType("google.genai")
+        fake_genai.Client = _OverloadedGenAIClient
+        fake_google = types.ModuleType("google")
+        fake_google.genai = fake_genai
+
+        groq_replies = [
+            _FakeHttpResponse({"choices": [{"message": {"content": json.dumps({
+                "action": "what_if",
+                "changes": [
+                    {"parameter": "sbp", "mode": "set", "value": 128},
+                    {"parameter": "dbp", "mode": "set", "value": 82},
+                ],
+            })}}]}),
+            _FakeHttpResponse({"choices": [{"message": {
+                "content": "PATIENT SUMMARY:\n- Hypothetical check.\nCLINICIAN NOTE:\n- Lowered resistance shifts pressure."
+            }}]}),
+        ]
+        groq_urls = []
+
+        def _fake_urlopen(req, timeout=15):
+            groq_urls.append(req.full_url)
+            return groq_replies.pop(0)
+
+        user, headers = self._register("failover")
+        hid = user["user"]["memberships"][0]["hospital_id"]
+        pid = self._create_patient(hid, headers)["patient_id"]
+        self._seed_twin(pid, theta=(1.35, 0.90, 74.0, 78.0))
+
+        env = {
+            "OLLAMA_ENABLED": "false",
+            "LLM_API_ENABLED": "true",
+            "LLM_PROVIDER": "auto",
+            "GEMINI_API_KEY": "test-gemini-key",
+            "GEMINI_MODEL": "gemini-4-hydrogen",
+            "GROQ_API_KEY": "test-groq-key",
+            "LLM_API_URL": "https://api.groq.com/openai/v1",
+            "LLM_API_MODEL": "qwen/qwen3.8-27b",
+        }
+        with patch.dict(os.environ, env, clear=False), \
+             patch.dict(sys.modules, {"google": fake_google, "google.genai": fake_genai}), \
+             patch("urllib.request.urlopen", side_effect=_fake_urlopen):
+            resp = self.client.post(
+                "/assistant/messages", headers=headers,
+                json={"patient_id": pid, "text": "what if my blood pressure were 128/82?"},
+            )
+        self.assertEqual(resp.status_code, 200, resp.text)
+        body = resp.json()
+        self.assertEqual(body["validation_status"]["explanation_source"], "llm_api")
+        self.assertEqual(body["validation_status"]["claim_verification"], "passed")
+        # Cooldown avoids hitting the overloaded 503 primary twice on the same turn.
+        self.assertEqual(len(gemini_attempts), 1)
+        self.assertEqual(len(groq_urls), 2)
+        self.assertTrue(all("api.groq.com" in u for u in groq_urls))
 
     # 2. Peak-preserving 30 s waveform preview
     def test_downsample_waveform_preserves_30s_and_r_peaks(self):

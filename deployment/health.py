@@ -203,6 +203,12 @@ def _llm_api_status() -> dict:
             or (model_env if (provider_pref == "gemini" or model_env.lower().startswith(("gemini-", "gemma-", "models/"))) else None)
             or settings.gemini_model
         )
+        has_fallback = (
+            provider_pref == "auto"
+            and bool(generic_key and str(generic_key).strip())
+            and str(generic_key).strip() != str(key or "").strip()
+            and not model_env.lower().startswith(("gemini-", "gemma-", "models/"))
+        )
         return {
             "ok": True,
             "provider": "gemini",
@@ -213,9 +219,13 @@ def _llm_api_status() -> dict:
             "required": False,
             "optional": True,
             "model": gemini_model,
+            "fallback_provider": "openai_compatible" if has_fallback else None,
+            "fallback_model": (model_env or settings.llm_api_model) if has_fallback else None,
             "note": (
-                "active when Ollama is disabled"
-                if (enabled and configured) else "deterministic fallback active"
+                "gemini primary with openai_compatible fallback"
+                if (enabled and configured and has_fallback)
+                else ("active when Ollama is disabled"
+                      if (enabled and configured) else "deterministic fallback active")
             ),
         }
     configured = bool(generic_key and str(generic_key).strip())
