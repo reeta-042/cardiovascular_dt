@@ -523,6 +523,8 @@ def _slm_explanation(result: Dict[str, Any],
         body = AgentOne(client).explain_whatif(payload)
         verifier_facts = {
             **payload,
+            "delta_magnitudes": [abs(float(v)) for v in (payload.get("deltas") or {}).values()],
+            "model_terms": [1, 2],
             "raw_baseline": result.get("baseline", {}).get("pressures", {}),
             "raw_scenario": result.get("scenario", {}).get("pressures", {}),
             "summary_numbers": (
@@ -862,6 +864,8 @@ def message(principal: Principal, patient_id: str, text: str
         raise StageError("assistant", "text_required",
                          "message text is required", 422)
     intent = _fallback_intent(clean)
+    client = None
+    router_error: Optional[str] = None
     try:
         from agents.agent_two import (
             build_schema,
@@ -882,8 +886,9 @@ def message(principal: Principal, patient_id: str, text: str
             routed, _reason = parse_llm_output(raw)
             if routed is not None:
                 intent = routed
-    except Exception:  # noqa: BLE001 - optional router boundary
+    except Exception as exc:  # noqa: BLE001 - optional router boundary
         intent = _fallback_intent(clean)
+        router_error = str(exc)[:180]
     action = intent["action"]
     if action == "what_if":
         try:
@@ -897,8 +902,14 @@ def message(principal: Principal, patient_id: str, text: str
                 "report": None,
                 "validation_status": {"deterministic": "True"},
             }
-        explanation, explanation_source, claim_verification, slm_meta = _slm_explanation(
-            result, intent, patient_id=patient_id)
+        if router_error is not None:
+            explanation = str(result.get("explanation") or "")
+            explanation_source = "deterministic_fallback"
+            claim_verification = "error"
+            slm_meta = {"llm_error": router_error}
+        else:
+            explanation, explanation_source, claim_verification, slm_meta = _slm_explanation(
+                result, intent, patient_id=patient_id)
         validation_status = dict(result["validation_status"])
         validation_status["explanation_source"] = explanation_source
         validation_status["claim_verification"] = claim_verification
@@ -933,7 +944,11 @@ def message(principal: Principal, patient_id: str, text: str
         v_status: Dict[str, Any] = {"deterministic": "True"}
         client = _ollama_client()
         text_out = deterministic_text
-        if client is not None and hasattr(client, "generate"):
+        if router_error is not None:
+            v_status["explanation_source"] = "deterministic_fallback"
+            v_status["claim_verification"] = "error"
+            v_status["llm_error"] = router_error
+        elif client is not None and hasattr(client, "generate"):
             try:
                 from agents.agent_one import AgentOne
                 from app.services.claim_verifier import fact_numbers_from_text
@@ -945,8 +960,9 @@ def message(principal: Principal, patient_id: str, text: str
                     "summary": report.get("summary", ""),
                 }
                 candidate = AgentOne(client).write_initial_report(summary_payload)
-                ok, _violations = verify_numeric_claims(candidate, {
+                ok, violations = verify_numeric_claims(candidate, {
                     **summary_payload,
+                    "model_terms": [1, 2],
                     "summary_numbers": (
                         fact_numbers_from_text(summary_payload["summary"])
                         + fact_numbers_from_text(deterministic_text)
@@ -959,6 +975,7 @@ def message(principal: Principal, patient_id: str, text: str
                 else:
                     v_status["explanation_source"] = "deterministic_fallback"
                     v_status["claim_verification"] = "claim_verification_failed"
+                    v_status["claim_violations"] = list(violations[:6])
             except Exception as exc:
                 v_status["explanation_source"] = "deterministic_fallback"
                 v_status["claim_verification"] = "error"

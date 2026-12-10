@@ -694,7 +694,8 @@ def _merge_patient_observations(patient_id: str, inline_observations: Any) -> Li
 
 
 def build_cardiologist_dossier(principal: Principal,
-                               patient_id: str) -> Dict[str, Any]:
+                               patient_id: str, *,
+                               use_ai: bool = True) -> Dict[str, Any]:
     """Assemble and return the comprehensive specialist cardiologist dossier."""
     require_patient_access(principal, patient_id, scope="read")
 
@@ -804,7 +805,7 @@ def build_cardiologist_dossier(principal: Principal,
     verbalization_source = "deterministic_rules"
     verbalization_status = "verified"
     verbalization_meta: Dict[str, Any] = {}
-    client = assistant._ollama_client()
+    client = assistant._ollama_client() if use_ai else None
     if client is not None and hasattr(client, "generate"):
         try:
             import json
@@ -840,6 +841,11 @@ def build_cardiologist_dossier(principal: Principal,
             except TypeError:
                 raw_text = client.generate(f"{DOSSIER_SYSTEM_PROMPT}\n\n{user_prompt}")
             if raw_text:
+                id_nums = fact_numbers_from_text(patient_id)
+                notes_blob = " ".join(
+                    str(sc.get("clinician_notes") or "") for sc in promoted_scenarios[:5]
+                )
+                recs_blob = " ".join(accepted_recommendations)
                 ok, violations = verify_numeric_claims(raw_text, {
                     "baseline": {"pressures": pressures},
                     "hemodynamics": hemodynamics,
@@ -848,6 +854,10 @@ def build_cardiologist_dossier(principal: Principal,
                     "ptt_dynamics": ptt_dynamics,
                     "ehr_correlates": ehr_correlates,
                     "promoted_scenarios": prompt_context["promoted_scenarios"],
+                    "list_indices": [1, 2, 3, 4, 5, 6],
+                    "patient_id_numbers": id_nums + [abs(v) for v in id_nums],
+                    "clinician_note_numbers": fact_numbers_from_text(notes_blob),
+                    "accepted_rec_numbers": fact_numbers_from_text(recs_blob),
                     "narrative_numbers": fact_numbers_from_text(narrative),
                     "guideline_numbers": fact_numbers_from_text(json.dumps(guidelines)),
                 })

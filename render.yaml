@@ -35,8 +35,10 @@ services:
         value: gemini-4-hydrogen
       - key: GEMINI_API_KEY
         sync: false
+      - key: GEMINI_THINKING_LEVEL
+        value: low
       - key: LLM_API_TIMEOUT_S
-        value: "25"
+        value: "15"
       - key: SMS_PROVIDER
         value: sandbox
       - key: SMS_SENDER_ID

@@ -117,16 +117,18 @@ def reports(patient_id: str,
 
 @router.get("/{patient_id}/cardiologist-dossier")
 def cardiologist_dossier(patient_id: str,
+                         ai: bool = Query(default=True),
                          principal: Principal = Depends(get_principal)):
-    return dossier.build_cardiologist_dossier(principal, patient_id)
+    return dossier.build_cardiologist_dossier(principal, patient_id, use_ai=ai)
 
 
 @router.get("/{patient_id}/cardiologist-dossier/pdf")
 def cardiologist_dossier_pdf(patient_id: str,
+                             ai: bool = Query(default=True),
                              principal: Principal = Depends(get_principal)):
     from app.services.dossier_pdf import render_cardiologist_dossier_pdf
 
-    data = dossier.build_cardiologist_dossier(principal, patient_id)
+    data = dossier.build_cardiologist_dossier(principal, patient_id, use_ai=ai)
     pdf_bytes = render_cardiologist_dossier_pdf(data)
     safe_id = re.sub(r"[^A-Za-z0-9_.-]+", "_", patient_id)[:64] or "patient"
     return Response(

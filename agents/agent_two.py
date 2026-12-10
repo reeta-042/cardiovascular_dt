@@ -15,7 +15,9 @@ from __future__ import annotations
 
 import json
 import os
+import queue
 import re
+import threading
 import urllib.error
 import urllib.request
 from urllib.parse import urlparse
@@ -358,19 +360,25 @@ class GeminiInteractionsClient(LLMClient):
         self,
         api_key: str,
         model: str = DEFAULT_GEMINI_MODEL,
-        timeout: float = 25.0,
+        timeout: float = 15.0,
         thinking_level: str | None = None,
     ):
         if not api_key or not str(api_key).strip():
             raise ValueError("GEMINI_API_KEY must be set for GeminiInteractionsClient")
         self.api_key = str(api_key).strip()
         self.model = str(model or DEFAULT_GEMINI_MODEL).strip()
-        self.timeout = float(timeout)
+        self.timeout = max(2.0, float(timeout))
         cleaned_level = str(thinking_level).strip().lower() if thinking_level else ""
-        self.thinking_level = (
-            cleaned_level if cleaned_level in ("minimal", "low", "medium", "high")
-            else None
-        )
+        is_gemini_4 = "gemini-4" in self.model.lower()
+        allowed_levels = ("low", "medium", "high", "xhigh") if is_gemini_4 else ("minimal", "low", "medium", "high", "xhigh")
+        if cleaned_level in allowed_levels:
+            self.thinking_level: str | None = cleaned_level
+        elif is_gemini_4:
+            # Gemini 4 Hydrogen/Neon default to "high" thinking latency server-side;
+            # default to "low" for responsive interactive clinical API calls.
+            self.thinking_level = "low"
+        else:
+            self.thinking_level = None
         self._client = None
 
     def _sdk_client(self):
@@ -382,7 +390,18 @@ class GeminiInteractionsClient(LLMClient):
             raise LLMUnavailable(
                 "google-genai SDK is not installed; install `google-genai>=3.8.0`"
             ) from exc
-        client = genai.Client(api_key=self.api_key)
+        http_options = {
+            "timeout": int(self.timeout * 1000),
+            # Disable multi-attempt SDK backoff loops (default max_retries=4)
+            # so callers fail over cleanly to deterministic mode within timeout.
+            "retry_options": {"attempts": 1},
+        }
+        try:
+            client = genai.Client(api_key=self.api_key, http_options=http_options)
+        except TypeError:
+            client = genai.Client(api_key=self.api_key)
+        except Exception:
+            client = genai.Client(api_key=self.api_key)
         if not hasattr(client, "interactions"):
             raise LLMUnavailable(
                 "installed google-genai SDK does not expose the Interactions API; "
@@ -390,6 +409,28 @@ class GeminiInteractionsClient(LLMClient):
             )
         self._client = client
         return client
+
+    def _create_with_deadline(self, client, kwargs: dict):
+        """Invoke ``client.interactions.create`` with a hard non-blocking deadline."""
+        result_q: queue.Queue = queue.Queue(maxsize=1)
+
+        def _worker():
+            try:
+                result_q.put((True, client.interactions.create(**kwargs)))
+            except Exception as exc:  # noqa: BLE001 - bridged back to caller thread
+                result_q.put((False, exc))
+
+        thread = threading.Thread(target=_worker, daemon=True)
+        thread.start()
+        try:
+            ok, payload = result_q.get(timeout=self.timeout + 1.5)
+        except queue.Empty as exc:
+            raise LLMUnavailable(
+                f"Gemini API timed out after {self.timeout:.0f}s (model={self.model})"
+            ) from exc
+        if ok:
+            return payload
+        raise payload
 
     @staticmethod
     def _extract_text(interaction) -> str:
@@ -432,57 +473,64 @@ class GeminiInteractionsClient(LLMClient):
             formatted.append({"role": role, "content": str(msg.get("content", ""))})
         return formatted or ""
 
-    def complete_json(self, system: str, messages: list, schema: dict) -> str:
+    def _call_interaction(self, kwargs: dict) -> str:
         client = self._sdk_client()
-        payload_input = self._format_messages(messages)
-        kwargs = {
-            "model": self.model,
-            "input": payload_input,
-            "store": False,
-            "response_format": schema,
-            "response_mime_type": "application/json",
-            "generation_config": self._generation_config(1024),
-            "timeout": self.timeout,
-        }
-        if system:
-            kwargs["system_instruction"] = system
         try:
             try:
-                interaction = client.interactions.create(**kwargs)
+                interaction = self._create_with_deadline(client, kwargs)
             except Exception as first_exc:
-                # Some preview/custom models reject strict response_format schemas;
-                # fall back once to system-prompt-enforced JSON while keeping store=False.
-                if "schema" in str(first_exc).lower() or "response_format" in str(first_exc).lower():
-                    kwargs.pop("response_format", None)
-                    kwargs.pop("response_mime_type", None)
-                    interaction = client.interactions.create(**kwargs)
-                else:
+                err_low = str(first_exc).lower()
+                retried = dict(kwargs)
+                changed = False
+                if "automatic_continuation" in err_low and "automatic_continuation" in retried:
+                    retried.pop("automatic_continuation", None)
+                    changed = True
+                if ("schema" in err_low or "response_format" in err_low) and "response_format" in retried:
+                    retried.pop("response_format", None)
+                    retried.pop("response_mime_type", None)
+                    changed = True
+                if "thinking" in err_low and "thinking_level" in (retried.get("generation_config") or {}):
+                    gc = dict(retried["generation_config"])
+                    gc.pop("thinking_level", None)
+                    retried["generation_config"] = gc
+                    changed = True
+                if not changed:
                     raise
+                interaction = self._create_with_deadline(client, retried)
             return self._extract_text(interaction)
         except LLMUnavailable:
             raise
         except Exception as exc:
             raise LLMUnavailable(f"Gemini API request failed: {exc}") from exc
 
-    def generate(self, prompt: str, system: str = "", temperature: float = 0.2) -> str:
-        del temperature  # Deprecated in Gemini 4 Interactions GenerationConfig.
-        client = self._sdk_client()
+    def complete_json(self, system: str, messages: list, schema: dict) -> str:
         kwargs = {
             "model": self.model,
-            "input": prompt,
+            "input": self._format_messages(messages),
             "store": False,
+            "automatic_continuation": False,
+            "response_format": schema,
+            "response_mime_type": "application/json",
             "generation_config": self._generation_config(2048),
             "timeout": self.timeout,
         }
         if system:
             kwargs["system_instruction"] = system
-        try:
-            interaction = client.interactions.create(**kwargs)
-            return self._extract_text(interaction)
-        except LLMUnavailable:
-            raise
-        except Exception as exc:
-            raise LLMUnavailable(f"Gemini API request failed: {exc}") from exc
+        return self._call_interaction(kwargs)
+
+    def generate(self, prompt: str, system: str = "", temperature: float = 0.2) -> str:
+        del temperature  # Deprecated in Gemini 4 Interactions GenerationConfig.
+        kwargs = {
+            "model": self.model,
+            "input": prompt,
+            "store": False,
+            "automatic_continuation": False,
+            "generation_config": self._generation_config(4096),
+            "timeout": self.timeout,
+        }
+        if system:
+            kwargs["system_instruction"] = system
+        return self._call_interaction(kwargs)
 
 
 class ScriptedClient(LLMClient):

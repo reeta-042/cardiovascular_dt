@@ -155,11 +155,30 @@ class ProductionUpgradesTests(unittest.TestCase):
         self.assertEqual(len(calls), 2)
         for kw in calls:
             self.assertIs(kw["store"], False)
+            self.assertIs(kw["automatic_continuation"], False)
             self.assertEqual(kw["model"], "gemini-4-hydrogen")
+            self.assertEqual(kw.get("generation_config", {}).get("thinking_level"), "low")
             self.assertNotIn("temperature", kw.get("generation_config", {}))
             self.assertIn("system_instruction", kw)
         self.assertEqual(calls[0]["response_mime_type"], "application/json")
         self.assertIn("response_format", calls[0])
+
+    def test_gemini_deadline_guard_fails_fast_on_hung_sdk(self):
+        from agents.agent_two import GeminiInteractionsClient, LLMUnavailable
+
+        class _HungInteractions:
+            def create(self, **kwargs):
+                time.sleep(10.0)
+                return types.SimpleNamespace(output_text="too late")
+
+        c = GeminiInteractionsClient(api_key="k", model="gemini-4-hydrogen", timeout=2.0)
+        c._client = types.SimpleNamespace(interactions=_HungInteractions())
+        c.timeout = 0.2
+        t0 = time.perf_counter()
+        with self.assertRaises(LLMUnavailable) as ctx:
+            c.generate("hello")
+        self.assertLess(time.perf_counter() - t0, 3.0)
+        self.assertIn("timed out", str(ctx.exception))
 
     # 2. Peak-preserving 30 s waveform preview
     def test_downsample_waveform_preserves_30s_and_r_peaks(self):

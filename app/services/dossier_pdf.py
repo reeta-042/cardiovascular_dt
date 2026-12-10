@@ -133,31 +133,35 @@ def _draw_trace(
         lo = sorted_v[max(0, int(len(sorted_v) * 0.01))]
         hi = sorted_v[min(len(sorted_v) - 1, int(len(sorted_v) * 0.99))]
         span = hi - lo
-        pad_y = h * 0.14
-        usable_h = h - 2.0 * pad_y
+        pad_top = h * 0.23
+        pad_bot = h * 0.11
+        usable_h = h - pad_top - pad_bot
         dx = w / float(len(finite) - 1)
 
         pdf.set_draw_color(*color_rgb)
         pdf.set_line_width(0.32)
         prev_x = x
         norm0 = 0.5 if span < 1e-9 else max(0.0, min(1.0, (finite[0] - lo) / span))
-        prev_y = y + pad_y + (1.0 - norm0) * usable_h
+        prev_y = y + pad_top + (1.0 - norm0) * usable_h
         for idx in range(1, len(finite)):
             cur_x = x + idx * dx
             norm = 0.5 if span < 1e-9 else max(0.0, min(1.0, (finite[idx] - lo) / span))
-            cur_y = y + pad_y + (1.0 - norm) * usable_h
+            cur_y = y + pad_top + (1.0 - norm) * usable_h
             pdf.line(prev_x, prev_y, cur_x, cur_y)
             prev_x, prev_y = cur_x, cur_y
 
-    # Outer border & crisp label badge
+    # Outer border & crisp opaque label badge
     pdf.set_draw_color(170, 178, 189)
     pdf.set_line_width(0.22)
     pdf.rect(x, y, w, h, style="D")
 
-    pdf.set_xy(x + 1.5, y + 0.6)
+    lbl_text = _safe(label)
     pdf.set_font("Helvetica", "B", 6.2)
+    badge_w = pdf.get_string_width(lbl_text) + 2.2
+    pdf.set_fill_color(255, 255, 255)
+    pdf.set_xy(x + 0.8, y + 0.5)
     pdf.set_text_color(*color_rgb)
-    pdf.cell(0, 2.8, _safe(label))
+    pdf.cell(badge_w, 2.9, lbl_text, align="C", fill=True)
 
 
 def _draw_kv(pdf, x: float, y: float, label: str, value: str, w: float = 90.0) -> None:
@@ -327,7 +331,15 @@ def render_cardiologist_dossier_pdf(dossier: Dict[str, Any]) -> bytes:
         if diurnal.get("dipping_ratio_percent") is not None
         else "Single-session"
     )
-    comp_short = _safe(comp.get("category") or "N/A", 22)
+    raw_comp = str(comp.get("category") or "N/A")
+    if "Severe" in raw_comp:
+        comp_short = "Severe Stiffening"
+    elif "Borderline" in raw_comp:
+        comp_short = "Borderline Compliance"
+    elif "Normal" in raw_comp:
+        comp_short = "Normal Elasticity"
+    else:
+        comp_short = _safe(raw_comp, 22)
 
     rows = [
         (("Modeled BP:", bp_str), ("Resistance (R):", _fmt_num(hemo.get("R_systemic_resistance"), 2, " mmHg*s/mL")), ("Heart Rate:", _fmt_num(hemo.get("heart_rate_bpm"), 1, " bpm"))),

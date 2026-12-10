@@ -143,7 +143,7 @@ class Settings:
         default_factory=lambda: os.environ.get(
             "LLM_API_MODEL", "qwen/qwen3.8-27b"))
     llm_api_timeout_s: float = field(
-        default_factory=lambda: _float("LLM_API_TIMEOUT_S", 25.0))
+        default_factory=lambda: _float("LLM_API_TIMEOUT_S", 15.0))
     # Optional dual-channel patient follow-up notifications (SMS + Push).
     sms_provider: str = field(
         default_factory=lambda: os.environ.get("SMS_PROVIDER", "sandbox").strip().lower())

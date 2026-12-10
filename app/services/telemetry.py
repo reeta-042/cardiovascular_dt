@@ -329,7 +329,7 @@ def get_patient_timeline(principal: Principal, patient_id: str, *,
         })
 
     for rec in store.list_records(patient_id, limit=cap):
-        if not isinstance(rec, dict):
+        if not isinstance(rec, dict) or rec.get("status") == "needs_review":
             continue
         static = rec.get("static") if isinstance(rec.get("static"), dict) else {}
         vitals = rec.get("vitals") if isinstance(rec.get("vitals"), dict) else {}

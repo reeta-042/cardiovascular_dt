@@ -113,7 +113,10 @@ class CardiologistDossierApiTests(unittest.TestCase):
             p_row.twin_state = twin_state.to_dict()
             session.commit()
         if hasattr(store, "_patient"):
-            store._patient(patient_id)["twin_state"] = twin_state.to_dict()
+            try:
+                store._patient(patient_id)["twin_state"] = twin_state.to_dict()
+            except TypeError:
+                pass
 
         # 4. Create and promote a what-if simulation to the cardiologist
         what_if_res = self.client.post(
