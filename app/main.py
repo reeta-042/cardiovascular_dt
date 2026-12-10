@@ -35,6 +35,7 @@ from app.routers import auth as auth_router
 from app.routers import devices as devices_router
 from app.routers import edge as edge_router
 from app.routers import hospitals as hospitals_router
+from app.routers import notifications as notifications_router
 from app.routers import patients as patients_router
 from app.routers import sensor as sensor_router
 from app.routers import telemetry as telemetry_router
@@ -226,8 +227,22 @@ def _fusion(patient_id: str, req: FusionRequest,
         _record_event(record)
 
     prior = req.prior.model_dump() if req.prior is not None else None
+    prior_fallback_reason: Optional[str] = None
     if prior is None:
-        prior = _prior_for(patient_id, record, req.record_id)
+        try:
+            prior = _prior_for(patient_id, record, req.record_id)
+        except StageError as exc:
+            # Allow demographic-only records (status == "rejected", e.g. only
+            # age/sex/smoker with no cuff BP) to pivot cleanly to sensor-only
+            # inference on /predict and /fuse; conflicting needs_review records
+            # remain blocked, and POST /ehr/priors remains strictly 422.
+            if (exc.code == "prior_blocked"
+                    and isinstance(record, dict)
+                    and record.get("status") == "rejected"):
+                prior = None
+                prior_fallback_reason = "insufficient_vitals"
+            else:
+                raise
 
     now = float(req.timestamp if req.timestamp is not None else time.time())
 
@@ -269,15 +284,18 @@ def _fusion(patient_id: str, req: FusionRequest,
         sensor = req.sensor.model_dump()
 
     if prior is None:
+        provenance = {
+            "mode": "sensor_only",
+            "model": "cardiosynx_sensor.ckpt",
+        }
+        if prior_fallback_reason:
+            provenance["ehr_prior_skipped"] = prior_fallback_reason
         fused = {
             "mean": np.asarray(sensor["theta_mean"], dtype=np.float64).tolist(),
             "covariance": np.asarray(sensor["theta_cov"], dtype=np.float64).tolist(),
             "quality": float(sensor["quality"]),
             "version": "sensor_only",
-            "provenance": {
-                "mode": "sensor_only",
-                "model": "backbone_features_best.ckpt",
-            },
+            "provenance": provenance,
             "notes": ["sensor_only"],
         }
     else:
@@ -342,7 +360,7 @@ def _fusion(patient_id: str, req: FusionRequest,
     elif req.model == "bayesian" and prior is not None:
         model_version = "bayesian-fusion-v1"
     else:
-        model_version = "backbone_features_best.ckpt"
+        model_version = "cardiosynx_sensor.ckpt"
     state = State(
         patient_id=patient_id, theta_mean=mean, theta_cov=cov,
         last_updated=now, prior=prior_obj, model_version=model_version)
@@ -426,6 +444,7 @@ def create_app() -> FastAPI:
     app.include_router(edge_router.router)
     app.include_router(assistant_router.router)
     app.include_router(telemetry_router.router)
+    app.include_router(notifications_router.router)
 
     @app.get("/health/live")
     def health_live():

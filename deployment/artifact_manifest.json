@@ -4,7 +4,7 @@
   "artifacts": [
     {
       "name": "sensor_backbone",
-      "filename": "backbone_features_best.ckpt",
+      "filename": "cardiosynx_sensor.ckpt",
       "sha256": "fee51fa28f718e7d08aa06be9f4383a6b2919bef355ca30af5c8eac4ec7b766e",
       "required": true,
       "validation_status": "research_only"
@@ -39,7 +39,7 @@
     },
     {
       "name": "sensor_weights",
-      "filename": "backbone_weights.npz",
+      "filename": "cardiosynx_sensor_weights.npz",
       "sha256": "5da513d077f6abfedeecf8fa6a15dea78166795d7e99cdc2d16bc582eeb3f5e4",
       "required": false,
       "validation_status": "research_only"

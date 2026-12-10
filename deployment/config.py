@@ -114,8 +114,20 @@ class Settings:
         default_factory=lambda: _float("OLLAMA_TIMEOUT_S", 10.0))
     ollama_allow_remote: bool = field(
         default_factory=lambda: _bool("OLLAMA_ALLOW_REMOTE", False))
+    llm_provider: str = field(
+        default_factory=lambda: os.environ.get("LLM_PROVIDER", "auto").strip().lower())
     llm_api_enabled: bool = field(
         default_factory=lambda: _bool("LLM_API_ENABLED", True))
+    gemini_api_key: Optional[str] = field(
+        default_factory=lambda: (
+            os.environ.get("GEMINI_API_KEY")
+            or os.environ.get("GOOGLE_API_KEY")
+            or None))
+    gemini_model: str = field(
+        default_factory=lambda: os.environ.get(
+            "GEMINI_MODEL", "gemini-4-hydrogen"))
+    gemini_thinking_level: Optional[str] = field(
+        default_factory=lambda: os.environ.get("GEMINI_THINKING_LEVEL") or None)
     llm_api_key: Optional[str] = field(
         default_factory=lambda: (
             os.environ.get("LLM_API_KEY")
@@ -131,7 +143,26 @@ class Settings:
         default_factory=lambda: os.environ.get(
             "LLM_API_MODEL", "qwen/qwen3.8-27b"))
     llm_api_timeout_s: float = field(
-        default_factory=lambda: _float("LLM_API_TIMEOUT_S", 15.0))
+        default_factory=lambda: _float("LLM_API_TIMEOUT_S", 25.0))
+    # Optional dual-channel patient follow-up notifications (SMS + Push).
+    sms_provider: str = field(
+        default_factory=lambda: os.environ.get("SMS_PROVIDER", "sandbox").strip().lower())
+    sms_api_key: Optional[str] = field(
+        default_factory=lambda: os.environ.get("SMS_API_KEY") or None)
+    sms_sender_id: str = field(
+        default_factory=lambda: os.environ.get("SMS_SENDER_ID", "CardioSynx"))
+    sms_username: Optional[str] = field(
+        default_factory=lambda: os.environ.get("SMS_USERNAME") or None)
+    twilio_account_sid: Optional[str] = field(
+        default_factory=lambda: os.environ.get("TWILIO_ACCOUNT_SID") or None)
+    twilio_auth_token: Optional[str] = field(
+        default_factory=lambda: os.environ.get("TWILIO_AUTH_TOKEN") or None)
+    twilio_from_number: Optional[str] = field(
+        default_factory=lambda: os.environ.get("TWILIO_FROM_NUMBER") or None)
+    fcm_server_key: Optional[str] = field(
+        default_factory=lambda: os.environ.get("FCM_SERVER_KEY") or None)
+    cron_secret: Optional[str] = field(
+        default_factory=lambda: os.environ.get("CARDIOTWIN_CRON_SECRET") or None)
     jwt_secret: str = field(default_factory=_jwt_secret)
     jwt_secret_configured: bool = field(
         default_factory=lambda: bool(os.environ.get("CARDIOTWIN_JWT_SECRET")))
@@ -170,9 +201,9 @@ class Settings:
             if os.environ.get("CARDIOTWIN_EASYOCR_MODEL_DIR") else None))
     root_dir: Path = ROOT
     sensor_checkpoint: Path = field(
-        default_factory=lambda: _model_path("backbone_features_best.ckpt"))
+        default_factory=lambda: _model_path("cardiosynx_sensor.ckpt"))
     sensor_weights_npz: Path = field(
-        default_factory=lambda: _model_path("backbone_weights.npz"))
+        default_factory=lambda: _model_path("cardiosynx_sensor_weights.npz"))
     phi_checkpoint: Path = field(
         default_factory=lambda: _model_path("phi_M_surrogate.ckpt"))
     phi_norm_stats: Path = field(
@@ -222,9 +253,22 @@ class Settings:
                 "model": self.ollama_model,
             },
             "llm_api": {
-                "enabled": bool(self.llm_api_enabled and self.llm_api_key),
-                "configured": bool(self.llm_api_key),
-                "model": self.llm_api_model,
+                "provider": (
+                    "gemini" if (self.llm_provider == "gemini" or self.gemini_api_key)
+                    else ("openai_compatible" if self.llm_api_key else "none")
+                ),
+                "enabled": bool(self.llm_api_enabled and (self.gemini_api_key or self.llm_api_key)),
+                "configured": bool(self.gemini_api_key or self.llm_api_key),
+                "model": (
+                    self.gemini_model
+                    if (self.llm_provider == "gemini" or self.gemini_api_key)
+                    else self.llm_api_model
+                ),
+            },
+            "notifications": {
+                "sms_provider": self.sms_provider,
+                "sms_configured": bool(self.sms_api_key or (self.twilio_account_sid and self.twilio_auth_token)),
+                "push_providers": ["expo"] + (["fcm"] if self.fcm_server_key else []),
             },
             "model_dir": str(self.model_dir),
             "easyocr_model_dir": (

@@ -32,7 +32,7 @@ SOURCE_PATHS = (
     "render.yaml",
     "requirements.lock",
     "requirements-render.txt",
-    "backbone_weights.npz",
+    "cardiosynx_sensor_weights.npz",
     "cardiosynx_weights.npz",
     ".env.example",
 )
@@ -50,7 +50,7 @@ IGNORED_PATHS = (
     "data/patients.db",
     "audit/entry.json",
     "logs/api.log",
-    "models/backbone_features_best.ckpt",
+    "models/cardiosynx_sensor.ckpt",
     "artifacts/export.tar",
     "raw_uploads/packet.bin",
     "waveforms/ecg.npy",

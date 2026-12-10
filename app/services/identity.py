@@ -10,7 +10,7 @@ import time
 import uuid
 from typing import Any, Dict, List, Optional, Tuple
 
-from sqlalchemy import select, update
+from sqlalchemy import inspect, select, text, update
 
 from app.db import Base, configure, get_engine, get_session_factory, session_scope
 from app.errors import StageError
@@ -36,11 +36,37 @@ from app.security.tokens import (
 from deployment.config import settings
 
 
+def _ensure_incremental_columns(engine) -> None:
+    """Backfill migration-0007 columns on pre-existing dev/SQLite databases."""
+    additions = {
+        "patients": (
+            ("phone_number", "VARCHAR(32)"),
+            ("preferred_channel", "VARCHAR(16) NOT NULL DEFAULT 'sms'"),
+            ("push_token", "VARCHAR(255)"),
+        ),
+        "assistant_scenarios": (
+            ("accepted_recommendations", "JSON NOT NULL DEFAULT '[]'"),
+        ),
+    }
+    inspector = inspect(engine)
+    existing_tables = set(inspector.get_table_names())
+    with engine.begin() as conn:
+        for table, cols in additions.items():
+            if table not in existing_tables:
+                continue
+            present = {col["name"] for col in inspector.get_columns(table)}
+            for name, col_sql in cols:
+                if name not in present:
+                    conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {name} {col_sql}"))
+
+
 def configure_identity_database(url: Optional[str] = None) -> None:
     """Configure the shared relational engine (tests/deployment helper)."""
     database_url = url or settings.database_url or "sqlite:///:memory:"
     configure(database_url)
-    Base.metadata.create_all(get_engine())
+    engine = get_engine()
+    Base.metadata.create_all(engine)
+    _ensure_incremental_columns(engine)
 
 
 def ensure_identity_schema() -> None:
@@ -49,7 +75,9 @@ def ensure_identity_schema() -> None:
     except RuntimeError:
         configure_identity_database()
         return
-    Base.metadata.create_all(get_engine())
+    engine = get_engine()
+    Base.metadata.create_all(engine)
+    _ensure_incremental_columns(engine)
 
 
 def normalize_email(email: str) -> str:

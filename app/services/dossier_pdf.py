@@ -1,0 +1,572 @@
+"""Single-page formal cardiology consultation PDF renderer (pure-Python fpdf2).
+
+Renders the output of ``build_cardiologist_dossier()`` into an A4 one-page
+specialist referral sheet with native vector ECG and PPG strip charts drawn on
+clinical grid lines — no matplotlib or headless browser required on 512 MB hosts.
+"""
+
+from __future__ import annotations
+
+import math
+import re
+import time
+from typing import Any, Dict, List, Optional, Tuple
+
+from app.errors import StageError
+from twin.analysis_layer import REPORT_DISCLAIMER
+
+_REPLACEMENTS = {
+    "\u2014": "-",
+    "\u2013": "-",
+    "\u2018": "'",
+    "\u2019": "'",
+    "\u201c": '"',
+    "\u201d": '"',
+    "\u2022": "-",
+    "\u2026": "...",
+    "\u2192": "->",
+    "\u00d7": "x",
+    "\u00b5": "u",
+    "\u03bc": "u",
+    "\u2264": "<=",
+    "\u2265": ">=",
+    "\u00b1": "+/-",
+    "\u00a0": " ",
+}
+
+
+def _safe(text: Any, max_len: Optional[int] = None) -> str:
+    raw = "" if text is None else str(text)
+    for src, dst in _REPLACEMENTS.items():
+        raw = raw.replace(src, dst)
+    raw = raw.encode("latin-1", "replace").decode("latin-1")
+    raw = re.sub(r"[ \t]+", " ", raw).strip()
+    if max_len is not None and len(raw) > max_len:
+        return raw[: max_len - 3].rstrip() + "..."
+    return raw
+
+
+def _fmt_date(ts: Optional[float]) -> str:
+    if not ts:
+        return "N/A"
+    return time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(float(ts)))
+
+
+def _fmt_num(val: Any, digits: int = 1, suffix: str = "") -> str:
+    if val is None or isinstance(val, bool):
+        return "N/A"
+    try:
+        num = float(val)
+        if math.isnan(num) or math.isinf(num):
+            return "N/A"
+        return f"{num:.{digits}f}{suffix}"
+    except (TypeError, ValueError):
+        return "N/A"
+
+
+def _split_narrative(text: str) -> Tuple[str, List[str]]:
+    """Split FINDINGS prose and numbered IMPRESSION lines from narrative text."""
+    cleaned = text.replace("\r\n", "\n").strip()
+    findings = ""
+    impressions: List[str] = []
+
+    match_f = re.search(r"FINDINGS:\s*", cleaned, re.IGNORECASE)
+    match_i = re.search(r"IMPRESSION:\s*", cleaned, re.IGNORECASE)
+    if match_f and match_i and match_i.start() > match_f.end():
+        findings = cleaned[match_f.end():match_i.start()].strip()
+        imp_block = cleaned[match_i.end():].strip()
+        for line in imp_block.splitlines():
+            s = line.strip()
+            if s:
+                impressions.append(s)
+    elif match_f:
+        findings = cleaned[match_f.end():].strip()
+    else:
+        lines = [ln.strip() for ln in cleaned.splitlines() if ln.strip()]
+        if lines and lines[0].upper().startswith("CARDIOLOGY SPECIALIST"):
+            lines = lines[1:]
+        findings = " ".join(lines)
+
+    findings = re.sub(r"\s+", " ", findings).strip()
+    return findings, impressions
+
+
+def _draw_trace(
+    pdf,
+    values: List[float],
+    x: float,
+    y: float,
+    w: float,
+    h: float,
+    color_rgb: Tuple[int, int, int],
+    label: str,
+    grid_rgb: Tuple[int, int, int],
+    minor_rgb: Tuple[int, int, int],
+) -> None:
+    # Subtle clinical paper background & grid lines
+    pdf.set_fill_color(253, 250, 250)
+    pdf.rect(x, y, w, h, style="F")
+
+    pdf.set_line_width(0.08)
+    pdf.set_draw_color(*minor_rgb)
+    gx = x + 2.0
+    while gx < x + w:
+        pdf.line(gx, y, gx, y + h)
+        gx += 2.0
+    gy = y + 2.0
+    while gy < y + h:
+        pdf.line(x, gy, x + w, gy)
+        gy += 2.0
+
+    pdf.set_line_width(0.16)
+    pdf.set_draw_color(*grid_rgb)
+    gx = x + 10.0
+    while gx < x + w:
+        pdf.line(gx, y, gx, y + h)
+        gx += 10.0
+    gy = y + h / 2.0
+    pdf.line(x, gy, x + w, gy)
+
+    finite = [float(v) for v in values if isinstance(v, (int, float)) and math.isfinite(float(v))]
+    if len(finite) >= 2:
+        sorted_v = sorted(finite)
+        lo = sorted_v[max(0, int(len(sorted_v) * 0.01))]
+        hi = sorted_v[min(len(sorted_v) - 1, int(len(sorted_v) * 0.99))]
+        span = hi - lo
+        pad_y = h * 0.14
+        usable_h = h - 2.0 * pad_y
+        dx = w / float(len(finite) - 1)
+
+        pdf.set_draw_color(*color_rgb)
+        pdf.set_line_width(0.32)
+        prev_x = x
+        norm0 = 0.5 if span < 1e-9 else max(0.0, min(1.0, (finite[0] - lo) / span))
+        prev_y = y + pad_y + (1.0 - norm0) * usable_h
+        for idx in range(1, len(finite)):
+            cur_x = x + idx * dx
+            norm = 0.5 if span < 1e-9 else max(0.0, min(1.0, (finite[idx] - lo) / span))
+            cur_y = y + pad_y + (1.0 - norm) * usable_h
+            pdf.line(prev_x, prev_y, cur_x, cur_y)
+            prev_x, prev_y = cur_x, cur_y
+
+    # Outer border & crisp label badge
+    pdf.set_draw_color(170, 178, 189)
+    pdf.set_line_width(0.22)
+    pdf.rect(x, y, w, h, style="D")
+
+    pdf.set_xy(x + 1.5, y + 0.6)
+    pdf.set_font("Helvetica", "B", 6.2)
+    pdf.set_text_color(*color_rgb)
+    pdf.cell(0, 2.8, _safe(label))
+
+
+def _draw_kv(pdf, x: float, y: float, label: str, value: str, w: float = 90.0) -> None:
+    pdf.set_xy(x, y)
+    pdf.set_font("Helvetica", "B", 7.6)
+    pdf.set_text_color(28, 37, 50)
+    lbl = _safe(label) + " "
+    lbl_w = min(w * 0.55, pdf.get_string_width(lbl) + 0.6)
+    pdf.cell(lbl_w, 3.8, lbl)
+    pdf.set_font("Helvetica", "", 7.6)
+    pdf.set_text_color(45, 55, 72)
+    rem_w = max(8.0, w - lbl_w)
+    max_chars = max(10, int(rem_w / 1.38))
+    pdf.cell(rem_w, 3.8, _safe(value, max_len=max_chars))
+
+
+def render_cardiologist_dossier_pdf(dossier: Dict[str, Any]) -> bytes:
+    """Render a dossier dict as a single-page A4 clinical PDF."""
+    try:
+        from fpdf import FPDF
+    except ImportError as exc:
+        raise StageError(
+            "dossier", "pdf_unavailable",
+            "PDF rendering requires fpdf2 (`pip install fpdf2`)", 503,
+        ) from exc
+
+    margin = 12.0
+    page_w = 210.0
+    content_w = page_w - 2.0 * margin
+
+    pdf = FPDF(orientation="P", unit="mm", format="A4")
+    pdf.set_margins(margin, 10.0, margin)
+    pdf.set_auto_page_break(auto=False)
+    pdf.add_page()
+
+    patient = dossier.get("patient") or {}
+    doctor = dossier.get("assigned_doctor") or {}
+    hemo = dossier.get("hemodynamics") or {}
+    pressures = hemo.get("pressures") or {}
+    comp = dossier.get("vascular_compliance") or {}
+    diurnal = dossier.get("diurnal_dynamics") or {}
+    ptt = dossier.get("ptt_dynamics") or {}
+    ehr = dossier.get("ehr_correlates") or {}
+    demo = ehr.get("demographics") or {}
+    renal = ehr.get("renal_markers") or {}
+    lipids = ehr.get("lipid_panel") or {}
+    cds = dossier.get("clinical_decision_support") or {}
+    promoted = dossier.get("promoted_scenarios") or []
+    accepted_recs = dossier.get("accepted_recommendations") or []
+    narrative_obj = dossier.get("specialist_consult_narrative") or {}
+    waveform = dossier.get("waveform_preview")
+
+    # 1. Header bar
+    pdf.set_xy(margin, 9.0)
+    pdf.set_font("Helvetica", "B", 20)
+    pdf.set_text_color(139, 30, 36)
+    w_cardio = pdf.get_string_width("Cardio")
+    pdf.cell(w_cardio, 8.0, "Cardio")
+    pdf.set_text_color(27, 73, 101)
+    pdf.cell(45, 8.0, "Synx")
+
+    pdf.set_xy(margin, 16.5)
+    pdf.set_font("Helvetica", "I", 7.3)
+    pdf.set_text_color(74, 85, 104)
+    pdf.cell(95, 3.5, "Cardiovascular Digital Twin Specialist Consultation")
+
+    hosp_name = patient.get("hospital_name") or dossier.get("hospital_id") or "Referring Clinic"
+    pdf.set_xy(margin + content_w - 78, 9.5)
+    pdf.set_font("Helvetica", "B", 7.8)
+    pdf.set_text_color(28, 37, 50)
+    pdf.cell(78, 3.6, _safe(hosp_name, 46), align="R")
+    pdf.set_xy(margin + content_w - 78, 13.1)
+    pdf.set_font("Helvetica", "", 6.9)
+    pdf.set_text_color(90, 101, 119)
+    pdf.cell(78, 3.2, f"Dossier: {_safe(dossier.get('dossier_version', 'tier3-v1'))}", align="R")
+    pdf.set_xy(margin + content_w - 78, 16.3)
+    pdf.cell(78, 3.2, f"Narrative: {_safe(narrative_obj.get('source', 'deterministic'))}", align="R")
+
+    pdf.set_draw_color(27, 73, 101)
+    pdf.set_line_width(0.65)
+    pdf.line(margin, 21.0, page_w - margin, 21.0)
+
+    # 2. Study protocol subtitle
+    y = 22.8
+    pdf.set_xy(margin, y)
+    pdf.set_font("Helvetica", "BU", 8.2)
+    pdf.set_text_color(20, 28, 38)
+    pdf.cell(
+        content_w, 4.0,
+        "Synchronized Single-Lead ECG + Optical PPG Hemodynamic Assessment (MoBayes 2-Element Windkessel)",
+    )
+
+    # 3. 2-Column Patient / Referral Metadata Grid
+    y = 28.6
+    right_x = margin + content_w * 0.51
+    col_w = content_w * 0.49
+    pat_name = patient.get("full_name") or dossier.get("patient_id") or "Unknown"
+    mrn = patient.get("external_id") or dossier.get("patient_id") or "N/A"
+    age_txt = f"{demo['age']} yrs" if demo.get("age") is not None else "N/A"
+    if demo.get("age_reported") is False:
+        age_txt += " (est.)"
+    sex_txt = str(demo.get("sex") or patient.get("sex") or "N/A").title()
+    dob_txt = patient.get("date_of_birth") or "N/A"
+
+    _draw_kv(pdf, margin, y, "PATIENT:", pat_name, col_w)
+    _draw_kv(pdf, right_x, y, "REFERRING FACILITY:", hosp_name, col_w)
+    y += 4.1
+    _draw_kv(pdf, margin, y, "MRN / ID:", mrn, col_w)
+    _draw_kv(pdf, right_x, y, "SPECIALIST:", doctor.get("doctor_name") or "Pending Assignment", col_w)
+    y += 4.1
+    _draw_kv(pdf, margin, y, "DOB / AGE / SEX:", f"{dob_txt} | {age_txt} | {sex_txt}", col_w)
+    _draw_kv(pdf, right_x, y, "DATE OF STUDY:", _fmt_date(hemo.get("last_updated")), col_w)
+    y += 4.1
+    _draw_kv(pdf, margin, y, "BP GOAL:", cds.get("bp_goal") or "< 130/80 mmHg", col_w)
+    _draw_kv(pdf, right_x, y, "DATE OF REPORT:", _fmt_date(dossier.get("generated_at")), col_w)
+
+    # 4. Compact Risk-Factor / EHR Context Rows
+    y += 5.4
+    risk_flags = []
+    if demo.get("diabetes"):
+        risk_flags.append("diabetes")
+    if demo.get("smoker"):
+        risk_flags.append("current smoker")
+    if demo.get("bmi") is not None:
+        risk_flags.append(f"BMI {_fmt_num(demo.get('bmi'), 1)}")
+    cuff_txt = (
+        f"{_fmt_num(demo.get('cuff_sbp_mmhg'), 0)}/{_fmt_num(demo.get('cuff_dbp_mmhg'), 0)} mmHg"
+        if demo.get("cuff_sbp_mmhg") is not None and demo.get("cuff_dbp_mmhg") is not None
+        else "None (sensor-only baseline)"
+    )
+    renal_txt = (
+        f"Cr {_fmt_num(renal.get('creatinine_mg_dl'), 2)} mg/dL, eGFR {_fmt_num(renal.get('egfr_ckd_epi_2021'), 1)}"
+        if renal.get("egfr_ckd_epi_2021") is not None
+        else "Not recorded"
+    )
+    ascvd_txt = (
+        f"{_fmt_num(lipids.get('ascvd_10yr_risk_percent'), 1)}%"
+        if lipids.get("ascvd_10yr_risk_percent") is not None
+        else "N/A"
+    )
+    meds_list = demo.get("medications") or []
+    meds_txt = ", ".join(meds_list[:6]) if meds_list else "None recorded"
+
+    _draw_kv(pdf, margin, y, "Cuff Baseline:", f"{cuff_txt}   |   Risk Factors: {', '.join(risk_flags) or 'None reported'}", content_w)
+    y += 3.8
+    _draw_kv(pdf, margin, y, "Labs & Risk:", f"Renal: {renal_txt}   |   10-yr ASCVD: {ascvd_txt}   |   Meds: {meds_txt}", content_w)
+
+    # 5. Horizontal-Ruled 3-Column Hemodynamic Summary Table
+    y += 5.2
+    pdf.set_draw_color(28, 37, 50)
+    pdf.set_line_width(0.45)
+    pdf.line(margin, y, page_w - margin, y)
+    y += 1.6
+    c1 = margin
+    c2 = margin + content_w * 0.34
+    c3 = margin + content_w * 0.68
+    cw = content_w * 0.32
+
+    bp_str = f"{_fmt_num(pressures.get('SBP'), 1)} / {_fmt_num(pressures.get('DBP'), 1)} mmHg"
+    map_pp = f"{_fmt_num(pressures.get('MAP'), 1)} / {_fmt_num(pressures.get('PP'), 1)} mmHg"
+    ptt_str = (
+        f"{_fmt_num(ptt.get('mean_ptt_ms'), 1)} ms"
+        if ptt.get("available") else "N/A"
+    )
+    dip_str = (
+        f"{_fmt_num(diurnal.get('dipping_ratio_percent'), 1)}% ({diurnal.get('circadian_pattern', '')})"
+        if diurnal.get("dipping_ratio_percent") is not None
+        else "Single-session"
+    )
+    comp_short = _safe(comp.get("category") or "N/A", 22)
+
+    rows = [
+        (("Modeled BP:", bp_str), ("Resistance (R):", _fmt_num(hemo.get("R_systemic_resistance"), 2, " mmHg*s/mL")), ("Heart Rate:", _fmt_num(hemo.get("heart_rate_bpm"), 1, " bpm"))),
+        (("MAP / PP:", map_pp), ("Compliance (C):", _fmt_num(hemo.get("C_arterial_compliance"), 2, " mL/mmHg")), ("Stroke Volume:", _fmt_num(hemo.get("stroke_volume_ml"), 1, " mL"))),
+        (("BP Category:", hemo.get("bp_category") or "N/A"), ("Vascular Band:", comp_short), ("Cardiac Output:", _fmt_num(hemo.get("cardiac_output_l_per_min"), 2, " L/min"))),
+        (("Ref RMSE:", _fmt_num(hemo.get("model_confidence_rmse_mmhg"), 1, " mmHg")), ("Est. TPRI:", _fmt_num(hemo.get("estimated_tpri"), 0, " dyn*s/cm5")), ("PTT / Dipping:", f"{ptt_str} | {dip_str}")),
+    ]
+    for left, mid, right in rows:
+        _draw_kv(pdf, c1, y, left[0], left[1], cw)
+        _draw_kv(pdf, c2, y, mid[0], mid[1], cw)
+        _draw_kv(pdf, c3, y, right[0], right[1], cw)
+        y += 3.9
+
+    y += 0.9
+    pdf.line(margin, y, page_w - margin, y)
+
+    # 6. Native Vector Synchronized ECG & PPG Waveform Strip
+    y += 3.0
+    pdf.set_xy(margin, y)
+    pdf.set_font("Helvetica", "B", 8.0)
+    pdf.set_text_color(27, 73, 101)
+    if isinstance(waveform, dict) and waveform.get("ecg") and waveform.get("ppg"):
+        ecg_fs = float(waveform.get("ecg_fs_hz") or waveform.get("fs_hz") or 100.0)
+        ppg_fs = float(waveform.get("ppg_fs_hz") or waveform.get("fs_hz") or 50.0)
+        full_dur = float(
+            waveform.get("total_duration_s")
+            or waveform.get("duration_s")
+            or (len(waveform["ecg"]) / ecg_fs if ecg_fs > 0 else 10.0)
+        )
+        pdf_window_s = min(10.0, full_dur) if full_dur > 0 else 10.0
+        ecg_slice = waveform["ecg"][: max(10, int(round(ecg_fs * pdf_window_s)))]
+        ppg_slice = waveform["ppg"][: max(10, int(round(ppg_fs * pdf_window_s)))]
+        if full_dur > pdf_window_s + 0.2:
+            strip_title = (
+                f"SYNCHRONIZED WAVEFORM STRIP ({pdf_window_s:.1f} s rhythm excerpt of "
+                f"{full_dur:.1f} s capture - full strip in profile; ECG {ecg_fs:.0f} Hz / PPG {ppg_fs:.0f} Hz)"
+            )
+        else:
+            strip_title = (
+                f"SYNCHRONIZED WAVEFORM STRIP ({pdf_window_s:.1f} s capture; "
+                f"ECG {ecg_fs:.0f} Hz / PPG {ppg_fs:.0f} Hz)"
+            )
+        pdf.cell(content_w, 3.6, _safe(strip_title))
+        y += 4.0
+        lane_h = 17.5
+        _draw_trace(
+            pdf, ecg_slice, margin, y, content_w, lane_h,
+            color_rgb=(176, 28, 46),
+            label="ECG (Lead I rhythm strip)",
+            grid_rgb=(236, 198, 200),
+            minor_rgb=(247, 232, 233),
+        )
+        y += lane_h + 1.4
+        _draw_trace(
+            pdf, ppg_slice, margin, y, content_w, lane_h,
+            color_rgb=(15, 98, 146),
+            label="PPG (Optical pulse wave)",
+            grid_rgb=(199, 222, 235),
+            minor_rgb=(233, 242, 248),
+        )
+        y += lane_h + 0.5
+        pdf.set_font("Helvetica", "", 6.0)
+        pdf.set_text_color(100, 110, 125)
+        ticks = 5
+        for i in range(ticks + 1):
+            tx = margin + (content_w * i) / ticks
+            t_lbl = f"{(pdf_window_s * i) / ticks:.1f}s"
+            align = "L" if i == 0 else ("R" if i == ticks else "C")
+            box_x = tx if i == 0 else (tx - 10 if i == ticks else tx - 5)
+            pdf.set_xy(box_x, y)
+            pdf.cell(10, 2.6, t_lbl, align=align)
+        y += 3.8
+    else:
+        pdf.cell(content_w, 3.6, "SYNCHRONIZED WAVEFORM STRIP")
+        y += 4.0
+        pdf.set_fill_color(246, 248, 250)
+        pdf.set_draw_color(203, 213, 224)
+        pdf.set_line_width(0.2)
+        pdf.rect(margin, y, content_w, 9.0, style="DF")
+        pdf.set_xy(margin + 3, y + 2.7)
+        pdf.set_font("Helvetica", "I", 7.3)
+        pdf.set_text_color(100, 116, 139)
+        pdf.cell(content_w - 6, 3.6, "No raw ECG/PPG waveform strip attached to the latest observation for this session.")
+        y += 11.5
+
+    # 7. FINDINGS & IMPRESSION
+    findings_text, impression_lines = _split_narrative(str(narrative_obj.get("text") or ""))
+    pdf.set_xy(margin, y)
+    pdf.set_font("Helvetica", "B", 8.6)
+    pdf.set_text_color(20, 28, 38)
+    pdf.cell(content_w, 4.0, "FINDINGS:")
+    y += 4.2
+    pdf.set_xy(margin, y)
+    pdf.set_font("Helvetica", "", 7.9)
+    pdf.set_text_color(35, 45, 58)
+    pdf.multi_cell(content_w, 3.7, _safe(findings_text or "No narrative findings generated.", 1150))
+    y = min(pdf.get_y() + 2.6, 178.0)
+
+    pdf.set_xy(margin, y)
+    pdf.set_font("Helvetica", "B", 8.6)
+    pdf.set_text_color(20, 28, 38)
+    pdf.cell(content_w, 4.0, "IMPRESSION:")
+    y += 4.2
+    if not impression_lines:
+        impression_lines = [f"1) {_safe(hemo.get('bp_category', 'Resting'))} hemodynamic profile ({bp_str})."]
+    pdf.set_font("Helvetica", "B", 7.7)
+    pdf.set_text_color(30, 41, 59)
+    for line in impression_lines[:5]:
+        if y > 206.0:
+            break
+        pdf.set_xy(margin + 1.0, y)
+        pdf.multi_cell(content_w - 1.0, 3.6, _safe(line, 210))
+        y = pdf.get_y() + 0.6
+
+    # 8. Accepted AI / Guideline Recommendations & Promoted What-If Simulations
+    y = max(y + 2.2, 200.0)
+    y = min(y, 212.0)
+    box_h = 46.0
+    gap = 4.0
+    half_w = (content_w - gap) / 2.0
+
+    # Left box: Accepted recommendations
+    pdf.set_fill_color(248, 250, 252)
+    pdf.set_draw_color(203, 213, 224)
+    pdf.set_line_width(0.22)
+    pdf.rect(margin, y, half_w, box_h, style="DF")
+    pdf.set_xy(margin + 2.5, y + 2.0)
+    pdf.set_font("Helvetica", "B", 7.6)
+    pdf.set_text_color(27, 73, 101)
+    pdf.cell(half_w - 5.0, 3.6, "ACCEPTED AI / GUIDELINE RECOMMENDATIONS")
+
+    ry = y + 6.4
+    pdf.set_font("Helvetica", "", 7.1)
+    pdf.set_text_color(35, 45, 58)
+    if accepted_recs:
+        for rec in accepted_recs[:6]:
+            if ry > y + box_h - 4.5:
+                break
+            pdf.set_xy(margin + 2.5, ry)
+            pdf.multi_cell(half_w - 5.0, 3.2, f"[x] {_safe(rec, 125)}")
+            ry = pdf.get_y() + 0.8
+    else:
+        fallback_items = (
+            (cds.get("diagnostic_considerations") or [])[:2]
+            + (cds.get("pharmacological_considerations") or [])[:1]
+        )
+        pdf.set_xy(margin + 2.5, ry)
+        pdf.set_font("Helvetica", "I", 6.6)
+        pdf.set_text_color(100, 116, 139)
+        pdf.cell(half_w - 5.0, 3.0, "None explicitly accepted; pending review items:")
+        ry += 3.5
+        pdf.set_font("Helvetica", "", 6.9)
+        pdf.set_text_color(45, 55, 72)
+        for item in fallback_items:
+            if ry > y + box_h - 4.5:
+                break
+            pdf.set_xy(margin + 2.5, ry)
+            pdf.multi_cell(half_w - 5.0, 3.1, f"[ ] {_safe(item, 120)}")
+            ry = pdf.get_y() + 0.8
+
+    # Right box: Accepted what-if simulations
+    rx = margin + half_w + gap
+    pdf.set_fill_color(248, 250, 252)
+    pdf.rect(rx, y, half_w, box_h, style="DF")
+    pdf.set_xy(rx + 2.5, y + 2.0)
+    pdf.set_font("Helvetica", "B", 7.6)
+    pdf.set_text_color(27, 73, 101)
+    pdf.cell(half_w - 5.0, 3.6, f"ACCEPTED WHAT-IF SIMULATIONS ({len(promoted)})")
+
+    sy = y + 6.4
+    if promoted:
+        for sc in promoted[:4]:
+            if sy > y + box_h - 6.0:
+                break
+            res = sc.get("result") or {}
+            b_p = (res.get("baseline") or {}).get("pressures") or {}
+            s_p = (res.get("scenario") or {}).get("pressures") or {}
+            b_th = (res.get("baseline") or {}).get("theta_mean") or []
+            s_th = (res.get("scenario") or {}).get("theta_mean") or []
+            header_line = f"#{_safe(str(sc.get('scenario_id', ''))[:8])}: "
+            if b_p.get("SBP") is not None and s_p.get("SBP") is not None:
+                header_line += (
+                    f"{_fmt_num(b_p.get('SBP'), 0)}/{_fmt_num(b_p.get('DBP'), 0)} -> "
+                    f"{_fmt_num(s_p.get('SBP'), 0)}/{_fmt_num(s_p.get('DBP'), 0)} mmHg"
+                )
+            if len(b_th) >= 2 and len(s_th) >= 2:
+                header_line += f" (R {_fmt_num(b_th[0], 2)}->{_fmt_num(s_th[0], 2)}, C {_fmt_num(b_th[1], 2)}->{_fmt_num(s_th[1], 2)})"
+            pdf.set_xy(rx + 2.5, sy)
+            pdf.set_font("Helvetica", "B", 6.9)
+            pdf.set_text_color(28, 37, 50)
+            pdf.cell(half_w - 5.0, 3.1, _safe(header_line, 66))
+            sy += 3.1
+            note = sc.get("clinician_notes") or "Promoted for specialist review."
+            pdf.set_xy(rx + 2.5, sy)
+            pdf.set_font("Helvetica", "", 6.7)
+            pdf.set_text_color(55, 65, 81)
+            pdf.multi_cell(half_w - 5.0, 2.9, f"Note: {_safe(note, 115)}")
+            sy = pdf.get_y() + 1.2
+    else:
+        pdf.set_xy(rx + 2.5, sy + 1.0)
+        pdf.set_font("Helvetica", "I", 7.0)
+        pdf.set_text_color(100, 116, 139)
+        pdf.multi_cell(half_w - 5.0, 3.4, "No hypothetical what-if simulations have been promoted for specialist review.")
+
+    # 9. Signature / Sign-Off Area
+    sig_y = 269.0
+    pdf.set_draw_color(74, 85, 104)
+    pdf.set_line_width(0.28)
+    pdf.line(margin, sig_y, margin + 72.0, sig_y)
+    pdf.line(page_w - margin - 72.0, sig_y, page_w - margin, sig_y)
+
+    pdf.set_xy(margin, sig_y + 1.2)
+    pdf.set_font("Helvetica", "B", 7.4)
+    pdf.set_text_color(28, 37, 50)
+    pdf.cell(72.0, 3.4, _safe(hosp_name, 40))
+    pdf.set_xy(margin, sig_y + 4.4)
+    pdf.set_font("Helvetica", "I", 6.4)
+    pdf.set_text_color(100, 116, 139)
+    pdf.cell(72.0, 3.0, "Referring Clinic / Health Worker")
+
+    spec_label = doctor.get("doctor_name") or "Pending Specialist Sign-Off"
+    pdf.set_xy(page_w - margin - 72.0, sig_y + 1.2)
+    pdf.set_font("Helvetica", "B", 7.4)
+    pdf.set_text_color(28, 37, 50)
+    pdf.cell(72.0, 3.4, _safe(spec_label, 40))
+    pdf.set_xy(page_w - margin - 72.0, sig_y + 4.4)
+    pdf.set_font("Helvetica", "I", 6.4)
+    pdf.set_text_color(100, 116, 139)
+    pdf.cell(72.0, 3.0, "Reviewing Cardiologist")
+
+    # 10. Single concise one-line footer disclaimer
+    pdf.set_draw_color(210, 216, 224)
+    pdf.set_line_width(0.2)
+    pdf.line(margin, 283.5, page_w - margin, 283.5)
+    pdf.set_xy(margin, 284.7)
+    pdf.set_font("Helvetica", "", 6.6)
+    pdf.set_text_color(100, 116, 139)
+    disclaimer = dossier.get("disclaimer") or REPORT_DISCLAIMER
+    pdf.cell(content_w - 20.0, 3.4, _safe(disclaimer, 130))
+    pdf.cell(20.0, 3.4, "Page 1 of 1", align="R")
+
+    return bytes(pdf.output())

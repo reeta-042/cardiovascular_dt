@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import re
+
 from fastapi import APIRouter, Depends, Query
+from fastapi.responses import Response
 
 from app.security.principal import Principal, get_principal
 from app.services import dossier, tenants, uploads
@@ -81,6 +84,31 @@ def vitals_trends(patient_id: str,
                                         resolution=resolution)
 
 
+@router.get("/{patient_id}/timeline")
+def timeline(patient_id: str,
+             limit: int = Query(default=200, ge=1, le=1000),
+             principal: Principal = Depends(get_principal)):
+    from app.services import telemetry
+    return telemetry.get_patient_timeline(principal, patient_id, limit=limit)
+
+
+@router.get("/{patient_id}/timeline/csv")
+def timeline_csv(patient_id: str,
+                 limit: int = Query(default=200, ge=1, le=1000),
+                 principal: Principal = Depends(get_principal)):
+    from app.services import telemetry
+    data = telemetry.get_patient_timeline(principal, patient_id, limit=limit)
+    csv_body = telemetry.format_timeline_csv(data)
+    safe_id = re.sub(r"[^A-Za-z0-9_.-]+", "_", patient_id)[:64] or "patient"
+    return Response(
+        content=csv_body,
+        media_type="text/csv; charset=utf-8",
+        headers={
+            "Content-Disposition": f'attachment; filename="cardiosynx_timeline_{safe_id}.csv"',
+        },
+    )
+
+
 @router.get("/{patient_id}/reports")
 def reports(patient_id: str,
             principal: Principal = Depends(get_principal)):
@@ -91,6 +119,23 @@ def reports(patient_id: str,
 def cardiologist_dossier(patient_id: str,
                          principal: Principal = Depends(get_principal)):
     return dossier.build_cardiologist_dossier(principal, patient_id)
+
+
+@router.get("/{patient_id}/cardiologist-dossier/pdf")
+def cardiologist_dossier_pdf(patient_id: str,
+                             principal: Principal = Depends(get_principal)):
+    from app.services.dossier_pdf import render_cardiologist_dossier_pdf
+
+    data = dossier.build_cardiologist_dossier(principal, patient_id)
+    pdf_bytes = render_cardiologist_dossier_pdf(data)
+    safe_id = re.sub(r"[^A-Za-z0-9_.-]+", "_", patient_id)[:64] or "patient"
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={
+            "Content-Disposition": f'inline; filename="cardiosynx_consult_{safe_id}.pdf"',
+        },
+    )
 
 
 @router.get("/{patient_id}/audit")

@@ -53,9 +53,9 @@ docs
 *.pth
 *.safetensors
 # Serving artifacts verified and copied into the runtime image.
-!backbone_features_best.ckpt
+!cardiosynx_sensor.ckpt
 !cardiosynx.ckpt
-!backbone_weights.npz
+!cardiosynx_sensor_weights.npz
 !cardiosynx_weights.npz
 !deploy_feature_stats.npz
 !phi_M_surrogate.ckpt

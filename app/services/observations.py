@@ -45,6 +45,59 @@ def refresh_analysis(patient_id: str, state: State,
     return bundle
 
 
+def _decimate_peak_preserving(arr: np.ndarray, step: int) -> np.ndarray:
+    """Downsample ECG while preserving sharp QRS R-wave/S-wave extrema per bin."""
+    if step <= 1 or arr.size <= 2:
+        return arr
+    trimmed_len = (arr.size // step) * step
+    if trimmed_len == 0:
+        return arr[:1]
+    blocks = arr[:trimmed_len].reshape(-1, step)
+    baseline = float(np.median(arr[:trimmed_len]))
+    idx = np.argmax(np.abs(blocks - baseline), axis=1)
+    return blocks[np.arange(blocks.shape[0]), idx]
+
+
+def _downsample_waveform(ecg_array: np.ndarray, ppg_array: np.ndarray,
+                         fs: float, ecg_target_fs: float = 100.0,
+                         ppg_target_fs: float = 50.0,
+                         max_seconds: float = 30.0) -> Optional[Dict[str, Any]]:
+    """Return a synchronized preview strip covering up to the full 30 s capture.
+
+    Uses peak-preserving decimation at ~100 Hz for ECG (protecting sharp QRS
+    amplitudes for 30 s AFib/rhythm review in the specialist profile) and ~50 Hz
+    for lower-frequency optical PPG.
+    """
+    fs_f = float(fs)
+    n = int(min(ecg_array.size, ppg_array.size))
+    if fs_f <= 0.0 or n < 10:
+        return None
+    total_duration_s = round(float(n) / fs_f, 3)
+    max_samples = min(n, max(10, int(round(fs_f * max_seconds))))
+    ecg_seg = np.asarray(ecg_array[:max_samples], dtype=np.float64)
+    ppg_seg = np.asarray(ppg_array[:max_samples], dtype=np.float64)
+    if not (np.all(np.isfinite(ecg_seg)) and np.all(np.isfinite(ppg_seg))):
+        return None
+    ecg_step = max(1, int(round(fs_f / ecg_target_fs)))
+    ppg_step = max(1, int(round(fs_f / ppg_target_fs)))
+    ecg_ds = _decimate_peak_preserving(ecg_seg, ecg_step)
+    ppg_ds = ppg_seg[::ppg_step]
+    ecg_eff_fs = fs_f / float(ecg_step)
+    ppg_eff_fs = fs_f / float(ppg_step)
+    duration_s = round(float(len(ecg_ds)) / ecg_eff_fs, 3) if ecg_eff_fs > 0 else 0.0
+    return {
+        "fs_hz": round(ecg_eff_fs, 2),
+        "ecg_fs_hz": round(ecg_eff_fs, 2),
+        "ppg_fs_hz": round(ppg_eff_fs, 2),
+        "native_fs_hz": round(fs_f, 2),
+        "duration_s": duration_s,
+        "total_duration_s": total_duration_s,
+        "truncated": max_samples < n,
+        "ecg": [round(float(v), 4) for v in ecg_ds],
+        "ppg": [round(float(v), 4) for v in ppg_ds],
+    }
+
+
 def observe_patient(patient_id: str, ecg, ppg, fs: float, *,
                     packet_meta: Optional[Dict[str, Any]] = None
                     ) -> Dict[str, Any]:
@@ -81,6 +134,7 @@ def observe_patient(patient_id: str, ecg, ppg, fs: float, *,
         "theta_names": ["R", "C", "HR", "SV"],
         "features": {name: float(feats[i])
                      for i, name in enumerate(FEATURE_NAMES)},
+        "waveform_preview": _downsample_waveform(ecg_array, ppg_array, fs),
         "theta_mean": [float(x) for x in theta],
         "theta_cov": [[float(x) for x in row] for row in cov],
         "quality": float(quality),

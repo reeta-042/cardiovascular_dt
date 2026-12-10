@@ -10,7 +10,7 @@ services:
     healthCheckPath: /health/ready
     envVars:
       - key: PYTHON_VERSION
-        value: 3.9.20
+        value: 3.12.9
       - key: CARDIOTWIN_SLIM_MODE
         value: "true"
       - key: CARDIOTWIN_INFERENCE_BACKEND
@@ -29,12 +29,20 @@ services:
         value: "false"
       - key: LLM_API_ENABLED
         value: "true"
-      - key: LLM_API_URL
-        value: https://api.groq.com/openai/v1
-      - key: LLM_API_MODEL
-        value: qwen/qwen3.8-27b
-      - key: LLM_API_KEY
+      - key: LLM_PROVIDER
+        value: auto
+      - key: GEMINI_MODEL
+        value: gemini-4-hydrogen
+      - key: GEMINI_API_KEY
         sync: false
+      - key: LLM_API_TIMEOUT_S
+        value: "25"
+      - key: SMS_PROVIDER
+        value: sandbox
+      - key: SMS_SENDER_ID
+        value: CardioSynx
+      - key: CARDIOTWIN_CRON_SECRET
+        generateValue: true
       - key: DATABASE_URL
         sync: false
       - key: CARDIOTWIN_CORS_ORIGINS

@@ -96,8 +96,8 @@ def main() -> int:
     model_dir = Path(args.model_dir)
     from training.models import FeatureBackbone, PriorAwareFeatureBackbone
 
-    backbone_ckpt = model_dir / "backbone_features_best.ckpt"
-    backbone_npz = model_dir / "backbone_weights.npz"
+    backbone_ckpt = model_dir / "cardiosynx_sensor.ckpt"
+    backbone_npz = model_dir / "cardiosynx_sensor_weights.npz"
     _export_one(backbone_ckpt, backbone_npz)
     rel_bb = verify_parity(backbone_ckpt, backbone_npz, FeatureBackbone, 12)
     print(f"Exported {backbone_npz.name} ({backbone_npz.stat().st_size} bytes), max_rel_diff={rel_bb:.2e}")

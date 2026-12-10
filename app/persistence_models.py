@@ -50,6 +50,10 @@ class PatientRow(Base):
     full_name = Column(String(200), nullable=True)
     date_of_birth = Column(String(32), nullable=True)
     sex = Column(String(16), nullable=True)
+    # Contact & notification preferences (migration 0007).
+    phone_number = Column(String(32), nullable=True)
+    preferred_channel = Column(String(16), nullable=False, default="sms")
+    push_token = Column(String(255), nullable=True)
 
 
 class ClinicalRecordRow(Base):
@@ -277,8 +281,45 @@ class AssistantScenarioRow(Base):
     promoted_to_patient = Column(Boolean, nullable=False, default=False)
     promoted_to_cardiologist = Column(Boolean, nullable=False, default=False)
     clinician_notes = Column(String(1000), nullable=True)
+    accepted_recommendations = Column(JSON, nullable=False, default=list)
     promoted_at = Column(Float, nullable=True)
     promoted_by_user_id = Column(String(36), nullable=True)
+
+
+class AppointmentRow(Base):
+    __tablename__ = "appointments"
+
+    appointment_id = Column(String(36), primary_key=True)
+    patient_id = Column(String(255), nullable=False, index=True)
+    hospital_id = Column(String(36), nullable=True, index=True)
+    created_by_user_id = Column(String(36), nullable=True)
+    scheduled_at = Column(Float, nullable=False, index=True)
+    reason = Column(String(300), nullable=True)
+    status = Column(String(24), nullable=False, default="scheduled", index=True)
+    remind_before_hours = Column(Float, nullable=False, default=24.0)
+    notes = Column(String(500), nullable=True)
+    created_at = Column(Float, nullable=False, default=time.time)
+    updated_at = Column(Float, nullable=False, default=time.time)
+
+
+class NotificationRow(Base):
+    __tablename__ = "notifications"
+
+    notification_id = Column(String(36), primary_key=True)
+    patient_id = Column(String(255), nullable=False, index=True)
+    hospital_id = Column(String(36), nullable=True, index=True)
+    appointment_id = Column(String(36), nullable=True, index=True)
+    channel = Column(String(16), nullable=False)  # "sms" | "push"
+    provider = Column(String(32), nullable=False)  # "sandbox" | "termii" | "africastalking" | "twilio" | "expo" | "fcm"
+    recipient = Column(String(255), nullable=True)
+    kind = Column(String(32), nullable=False, default="status_update")
+    message = Column(String(640), nullable=False)
+    status = Column(String(24), nullable=False, default="queued", index=True)
+    scheduled_for = Column(Float, nullable=False, index=True, default=time.time)
+    sent_at = Column(Float, nullable=True)
+    external_id = Column(String(128), nullable=True)
+    error = Column(String(300), nullable=True)
+    created_at = Column(Float, nullable=False, default=time.time)
 
 
 class HospitalLinkCodeRow(Base):

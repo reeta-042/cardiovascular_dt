@@ -64,11 +64,7 @@ SYNTHETIC_ONLY_VALIDATION = {
     "status": "research_only",
 }
 
-REPORT_DISCLAIMER = (
-    "Research decision-support output only. Hemodynamic estimates (R, C, SV) "
-    "are directional indicators, not direct invasive measurements; clinical "
-    "decisions rest with a licensed physician."
-)
+REPORT_DISCLAIMER = "Clinical decision support only; not yet clinically validated."
 
 THETA_UNITS = {"R": "mmHg*s/mL", "C": "mL/mmHg", "HR": "bpm", "SV": "mL"}
 

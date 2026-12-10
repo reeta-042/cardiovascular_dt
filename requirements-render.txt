@@ -1,6 +1,6 @@
 # Slim runtime dependencies for 512 MB RAM hosts (e.g., Render Free / Starter).
 # Excludes mindspore, easyocr (PyTorch), pytesseract, PyMuPDF, and matplotlib.
-# Inference uses pure-NumPy exported weights (backbone_weights.npz & cardiosynx_weights.npz).
+# Inference uses pure-NumPy exported weights (cardiosynx_sensor_weights.npz & cardiosynx_weights.npz).
 numpy==1.26.4
 scipy==1.13.1
 pandas==2.3.1
@@ -19,3 +19,5 @@ argon2-cffi==25.1.0
 cryptography==45.0.7
 boto3==1.42.97
 Pillow==11.3.0
+fpdf2==2.9.0
+google-genai>=3.8.0,<4

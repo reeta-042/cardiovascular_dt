@@ -35,9 +35,9 @@ from app.services.identity import (
 )
 
 SENSITIVE_KEYS = frozenset({
-    "ecg", "ppg", "samples", "waveform", "raw_waveform", "raw_samples",
-    "document", "raw_document", "raw_text", "ocr_text", "tesseract_text",
-    "easyocr_text",
+    "ecg", "ppg", "samples", "waveform", "waveform_preview", "raw_waveform",
+    "raw_samples", "document", "raw_document", "raw_text", "ocr_text",
+    "tesseract_text", "easyocr_text",
 })
 
 
@@ -94,6 +94,9 @@ def _patient_dict(row: PatientRow) -> Dict[str, Any]:
         "full_name": row.full_name,
         "date_of_birth": row.date_of_birth,
         "sex": row.sex,
+        "phone_number": getattr(row, "phone_number", None),
+        "preferred_channel": getattr(row, "preferred_channel", None) or "sms",
+        "has_push_token": bool(getattr(row, "push_token", None)),
         "consent_status": row.consent_status,
         "retention_policy": row.retention_policy,
         "created_at": row.created_at,
@@ -416,6 +419,9 @@ def create_patient(principal: Principal, hospital_id: str,
             full_name=fields.get("full_name"),
             date_of_birth=fields.get("date_of_birth"),
             sex=fields.get("sex"),
+            phone_number=(str(fields["phone_number"]).strip() if fields.get("phone_number") else None),
+            preferred_channel=fields.get("preferred_channel") or "sms",
+            push_token=(str(fields["push_token"]).strip() if fields.get("push_token") else None),
             consent_status=fields.get("consent_status") or "unknown",
             retention_policy=fields.get("retention_policy") or "derived_only",
             created_at=now, updated_at=now)
@@ -463,9 +469,11 @@ def update_patient(principal: Principal, patient_id: str,
             raise StageError("patient", "patient_not_found",
                              "patient not found", 404)
         for name in ("external_id", "full_name", "date_of_birth", "sex",
+                     "phone_number", "preferred_channel", "push_token",
                      "consent_status", "retention_policy", "assigned_doctor_id"):
             if name in fields and fields[name] is not None:
-                setattr(row, name, fields[name])
+                val = fields[name].strip() if name in ("phone_number", "push_token") and isinstance(fields[name], str) else fields[name]
+                setattr(row, name, val or None if name in ("phone_number", "push_token") else val)
         row.updated_at = _now()
         session.flush()
         out = _patient_dict(row)

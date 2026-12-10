@@ -10,7 +10,7 @@ import os
 import re
 import time
 import uuid
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
 from sqlalchemy import select
@@ -239,25 +239,83 @@ def _explain(baseline: Dict[str, Any], scenario_theta: np.ndarray,
              scenario_pressures: Dict[str, float],
              applied: List[Dict[str, Any]]) -> str:
     base = baseline["pressures"]
+    base_theta = baseline.get("theta_mean") or [0.0, 0.0, 0.0, 0.0]
+    base_co = (float(base_theta[2]) * float(base_theta[3])) / 1000.0
+    scen_co = (float(scenario_theta[2]) * float(scenario_theta[3])) / 1000.0
     changed = ", ".join(
-        f"{item['parameter']} {item['old']:.1f} -> {item['new']:.1f}"
-        for item in applied if abs(item["old"] - item["new"]) > 1e-6)
+        f"{item['parameter']} {item['old']:.2f} -> {item['new']:.2f}"
+        if item["parameter"] in ("R", "C")
+        else f"{item['parameter']} {item['old']:.1f} -> {item['new']:.1f}"
+        for item in applied if abs(item["old"] - item["new"]) > 1e-4)
     return (
-        "HYPOTHETICAL WHAT-IF (not a treatment recommendation)\n"
-        f"Baseline model pressure: {base['SBP']:.1f}/{base['DBP']:.1f} mmHg "
-        f"(MAP {base['MAP']:.1f}, PP {base['PP']:.1f}).\n"
-        f"Scenario model pressure: {scenario_pressures['SBP']:.1f}/"
+        "HYPOTHETICAL WHAT-IF\n"
+        f"Baseline: {base['SBP']:.1f}/{base['DBP']:.1f} mmHg "
+        f"(MAP {base['MAP']:.1f}, PP {base['PP']:.1f}, CO {base_co:.2f} L/min).\n"
+        f"Scenario: {scenario_pressures['SBP']:.1f}/"
         f"{scenario_pressures['DBP']:.1f} mmHg "
         f"(MAP {scenario_pressures['MAP']:.1f}, "
-        f"PP {scenario_pressures['PP']:.1f}).\n"
-        f"Applied hypothetical changes: {changed or 'none'}.\n"
-        "R, C, HR, and SV remain unvalidated model estimates; no medication, "
-        "diagnosis, or outcome is implied.")
+        f"PP {scenario_pressures['PP']:.1f}, CO {scen_co:.2f} L/min).\n"
+        f"Solved Windkessel shifts: {changed or 'none'}."
+    )
+
+
+def _hemodynamic_profile(theta: Any, pressures: Dict[str, float]) -> Dict[str, Any]:
+    from ehr.clinical_scores import bp_category
+
+    r_val, c_val, hr_val, sv_val = [float(x) for x in theta[:4]]
+    co_val = (hr_val * sv_val) / 1000.0
+    if r_val < 0.7:
+        r_cat = "low_resistance"
+    elif r_val <= 1.3:
+        r_cat = "normal_resistance"
+    else:
+        r_cat = "elevated_resistance"
+    if c_val < 0.8:
+        c_cat = "severe_arterial_stiffening"
+    elif c_val < 1.2:
+        c_cat = "borderline_compliance"
+    else:
+        c_cat = "normal_compliance"
+    return {
+        "R_mmhg_s_per_ml": round(r_val, 3),
+        "C_ml_per_mmhg": round(c_val, 3),
+        "HR_bpm": round(hr_val, 1),
+        "SV_ml": round(sv_val, 1),
+        "CO_l_per_min": round(co_val, 2),
+        "SBP_mmhg": round(float(pressures["SBP"]), 1),
+        "DBP_mmhg": round(float(pressures["DBP"]), 1),
+        "MAP_mmhg": round(float(pressures["MAP"]), 1),
+        "PP_mmhg": round(float(pressures["PP"]), 1),
+        "bp_category": bp_category(float(pressures["SBP"]), float(pressures["DBP"])),
+        "resistance_category": r_cat,
+        "compliance_category": c_cat,
+    }
+
+
+def _patient_clinical_context(patient_id: str) -> Dict[str, Any]:
+    """Return compact, non-null latest EHR metadata for physics grounding."""
+    ctx: Dict[str, Any] = {}
+    records = store.list_records(patient_id, limit=1)
+    if not records:
+        return ctx
+    rec = records[0] if isinstance(records[0], dict) else {}
+    static = rec.get("static") if isinstance(rec.get("static"), dict) else {}
+    derived = rec.get("ehr_derived") if isinstance(rec.get("ehr_derived"), dict) else {}
+    for key in ("age", "sex", "smoker", "diabetes"):
+        if static.get(key) is not None:
+            ctx[key] = static[key]
+    for key in ("sbp", "dbp"):
+        if static.get(key) is not None:
+            ctx[f"cuff_{key}_mmhg"] = round(float(static[key]), 1)
+    for key in ("bmi", "bp_category", "egfr"):
+        if derived.get(key) is not None:
+            ctx[key] = derived[key]
+    return ctx
 
 
 _OLLAMA_CACHE: Dict[str, Any] = {"checked_at": 0.0, "client": None}
 _OLLAMA_CACHE_TTL_S = 30.0
-_API_CLIENT_CACHE: Dict[Tuple[str, str, str, float], Any] = {}
+_API_CLIENT_CACHE: Dict[Tuple[Any, ...], Any] = {}
 
 
 def _env_flag(name: str, default: bool) -> bool:
@@ -268,36 +326,83 @@ def _env_flag(name: str, default: bool) -> bool:
 
 
 def _api_client() -> Any:
-    """Return a hosted OpenAI-compatible client (e.g. Qwen) when configured."""
+    """Return GeminiInteractionsClient or OpenAICompatibleClient when configured."""
     if not _env_flag("LLM_API_ENABLED", settings.llm_api_enabled):
         return None
-    api_key = (
+    provider = (
+        os.environ.get("LLM_PROVIDER") or settings.llm_provider or "auto"
+    ).strip().lower()
+    gemini_key = (
+        os.environ.get("GEMINI_API_KEY")
+        or os.environ.get("GOOGLE_API_KEY")
+        or settings.gemini_api_key
+    )
+    generic_key = (
         os.environ.get("LLM_API_KEY")
         or os.environ.get("GROQ_API_KEY")
         or os.environ.get("QWEN_API_KEY")
         or os.environ.get("OPENAI_API_KEY")
         or settings.llm_api_key
     )
-    if not api_key or not str(api_key).strip():
-        return None
-    from agents.agent_two import OpenAICompatibleClient
-
-    base_url = os.environ.get("LLM_API_URL") or settings.llm_api_url
-    model = os.environ.get("LLM_API_MODEL") or settings.llm_api_model
+    model_env = (os.environ.get("LLM_API_MODEL") or "").strip()
+    is_gemini_model = model_env.lower().startswith(("gemini-", "gemma-", "models/"))
     try:
         timeout = float(
             os.environ.get("LLM_API_TIMEOUT_S") or settings.llm_api_timeout_s)
     except (TypeError, ValueError):
         timeout = settings.llm_api_timeout_s
-    cache_key = (str(api_key).strip(), str(base_url), str(model), float(timeout))
+
+    use_gemini = provider == "gemini" or (
+        provider == "auto"
+        and (
+            bool(gemini_key and str(gemini_key).strip())
+            or (bool(generic_key and str(generic_key).strip()) and is_gemini_model)
+        )
+    )
+    if use_gemini:
+        key = gemini_key or generic_key
+        if not key or not str(key).strip():
+            return None
+        from agents.agent_two import GeminiInteractionsClient
+
+        model = (
+            os.environ.get("GEMINI_MODEL")
+            or (model_env if (provider == "gemini" or is_gemini_model) else None)
+            or settings.gemini_model
+        )
+        thinking = (
+            os.environ.get("GEMINI_THINKING_LEVEL")
+            or settings.gemini_thinking_level
+            or ""
+        )
+        cache_key = ("gemini", str(key).strip(), str(model).strip(), float(timeout), thinking)
+        cached = _API_CLIENT_CACHE.get(cache_key)
+        if cached is not None:
+            return cached
+        client = GeminiInteractionsClient(
+            api_key=cache_key[1],
+            model=cache_key[2],
+            timeout=cache_key[3],
+            thinking_level=thinking or None,
+        )
+        _API_CLIENT_CACHE[cache_key] = client
+        return client
+
+    if not generic_key or not str(generic_key).strip():
+        return None
+    from agents.agent_two import OpenAICompatibleClient
+
+    base_url = os.environ.get("LLM_API_URL") or settings.llm_api_url
+    model = model_env or settings.llm_api_model
+    cache_key = ("openai", str(generic_key).strip(), str(base_url), str(model), float(timeout))
     cached = _API_CLIENT_CACHE.get(cache_key)
     if cached is not None:
         return cached
     client = OpenAICompatibleClient(
-        api_key=cache_key[0],
-        model=cache_key[2],
-        base_url=cache_key[1],
-        timeout=cache_key[3],
+        api_key=cache_key[1],
+        model=cache_key[3],
+        base_url=cache_key[2],
+        timeout=cache_key[4],
     )
     _API_CLIENT_CACHE[cache_key] = client
     return client
@@ -349,29 +454,59 @@ def _compact_branch(branch: Dict[str, Any]) -> Dict[str, Any]:
     return out
 
 
-def _agent_one_payload(result: Dict[str, Any]) -> Dict[str, Any]:
-    applied = {
-        str(item.get("parameter")): {
-            "old": item.get("old"),
-            "new": item.get("new"),
-            "unit": item.get("unit"),
-        }
-        for item in result.get("applied_changes", [])
-        if isinstance(item, dict)
-    }
-    return {
+def _agent_one_payload(result: Dict[str, Any],
+                       patient_context: Optional[Dict[str, Any]] = None
+                       ) -> Dict[str, Any]:
+    base_branch = _compact_branch(result.get("baseline", {}))
+    scen_branch = _compact_branch(result.get("scenario", {}))
+    deltas: Dict[str, float] = {}
+    if base_branch.get("theta_mean") and base_branch.get("pressures"):
+        bp = _hemodynamic_profile(base_branch["theta_mean"], base_branch["pressures"])
+        base_branch["hemodynamics"] = bp
+        if scen_branch.get("theta_mean") and scen_branch.get("pressures"):
+            sp = _hemodynamic_profile(scen_branch["theta_mean"], scen_branch["pressures"])
+            scen_branch["hemodynamics"] = sp
+            deltas = {
+                "dR_mmhg_s_per_ml": round(sp["R_mmhg_s_per_ml"] - bp["R_mmhg_s_per_ml"], 3),
+                "dC_ml_per_mmhg": round(sp["C_ml_per_mmhg"] - bp["C_ml_per_mmhg"], 3),
+                "dHR_bpm": round(sp["HR_bpm"] - bp["HR_bpm"], 1),
+                "dSV_ml": round(sp["SV_ml"] - bp["SV_ml"], 1),
+                "dCO_l_per_min": round(sp["CO_l_per_min"] - bp["CO_l_per_min"], 2),
+                "dSBP_mmhg": round(sp["SBP_mmhg"] - bp["SBP_mmhg"], 1),
+                "dDBP_mmhg": round(sp["DBP_mmhg"] - bp["DBP_mmhg"], 1),
+                "dMAP_mmhg": round(sp["MAP_mmhg"] - bp["MAP_mmhg"], 1),
+                "dPP_mmhg": round(sp["PP_mmhg"] - bp["PP_mmhg"], 1),
+            }
+    applied = {}
+    for item in result.get("applied_changes", []):
+        if not isinstance(item, dict):
+            continue
+        param = str(item.get("parameter"))
+        digits = 3 if param in ("R", "C") else 1
+        old_v = round(float(item["old"]), digits) if item.get("old") is not None else None
+        new_v = round(float(item["new"]), digits) if item.get("new") is not None else None
+        entry: Dict[str, Any] = {"old": old_v, "new": new_v, "unit": item.get("unit")}
+        if old_v is not None and new_v is not None:
+            entry["delta"] = round(new_v - old_v, digits)
+        applied[param] = entry
+    payload = {
         "hypothetical": True,
-        "baseline": _compact_branch(result.get("baseline", {})),
-        "scenario": _compact_branch(result.get("scenario", {})),
+        "baseline": base_branch,
+        "scenario": scen_branch,
+        "deltas": deltas,
         "applied_changes": applied,
         "requested_targets": result.get("requested_targets", {}),
         "caveats": result.get("warnings", []),
         "alerts": [],
     }
+    if patient_context:
+        payload["patient_context"] = patient_context
+    return payload
 
 
 def _slm_explanation(result: Dict[str, Any],
-                     intent: Dict[str, Any]
+                     intent: Dict[str, Any],
+                     patient_id: Optional[str] = None
                      ) -> Tuple[str, str, str, Dict[str, Any]]:
     """Return ``(text, source, verification, extra)`` with deterministic fallback."""
     deterministic = str(result.get("explanation") or "")
@@ -382,14 +517,18 @@ def _slm_explanation(result: Dict[str, Any],
         from agents.agent_one import AgentOne
         from app.services.claim_verifier import fact_numbers_from_text
 
-        payload = _agent_one_payload(result)
+        patient_ctx = _patient_clinical_context(patient_id) if patient_id else None
+        payload = _agent_one_payload(result, patient_context=patient_ctx)
         payload["intent_changes"] = intent.get("changes") or []
         body = AgentOne(client).explain_whatif(payload)
         verifier_facts = {
             **payload,
+            "raw_baseline": result.get("baseline", {}).get("pressures", {}),
+            "raw_scenario": result.get("scenario", {}).get("pressures", {}),
             "summary_numbers": (
                 fact_numbers_from_text(payload["baseline"].get("summary", ""))
                 + fact_numbers_from_text(payload["scenario"].get("summary", ""))
+                + fact_numbers_from_text(deterministic)
             ),
         }
         ok, violations = verify_numeric_claims(body, verifier_facts)
@@ -488,6 +627,7 @@ def get_scenario(principal: Principal, patient_id: str,
             "promoted_to_patient": bool(getattr(row, "promoted_to_patient", False)),
             "promoted_to_cardiologist": bool(getattr(row, "promoted_to_cardiologist", False)),
             "clinician_notes": getattr(row, "clinician_notes", None),
+            "accepted_recommendations": list(getattr(row, "accepted_recommendations", None) or []),
             "promoted_at": getattr(row, "promoted_at", None),
             "promoted_by_user_id": getattr(row, "promoted_by_user_id", None),
             "created_at": row.created_at,
@@ -521,17 +661,35 @@ def delete_scenario(principal: Principal, patient_id: str,
     return {"scenario_id": scenario_id, "status": "deleted"}
 
 
+def _clean_recommendations(items: Optional[List[str]]) -> List[str]:
+    if not items:
+        return []
+    cleaned: List[str] = []
+    seen = set()
+    for raw in items[:20]:
+        text = " ".join(str(raw or "").split())[:300]
+        if text and text.lower() not in seen:
+            seen.add(text.lower())
+            cleaned.append(text)
+    return cleaned
+
+
 def promote_scenario(principal: Principal, patient_id: str,
                      scenario_id: str,
                      share_with_patient: bool = False,
                      share_with_cardiologist: bool = False,
-                     clinician_notes: Optional[str] = None) -> Dict[str, Any]:
+                     clinician_notes: Optional[str] = None,
+                     accepted_recommendations: Optional[List[str]] = None) -> Dict[str, Any]:
     require_patient_access(principal, patient_id, scope="write")
     if principal.is_user and not principal.roles.intersection(STAFF_ROLES):
         raise StageError("assistant", "forbidden",
                          "only staff/clinicians can promote what-if scenarios", 403)
     ensure_identity_schema()
     now = _now()
+    cleaned_recs = (
+        _clean_recommendations(accepted_recommendations)
+        if accepted_recommendations is not None else None
+    )
     with session_scope() as session:
         row = session.get(AssistantScenarioRow, scenario_id)
         if row is None or row.patient_id != patient_id or row.deleted_at is not None:
@@ -540,10 +698,13 @@ def promote_scenario(principal: Principal, patient_id: str,
         row.promoted_to_patient = bool(share_with_patient)
         row.promoted_to_cardiologist = bool(share_with_cardiologist)
         row.clinician_notes = clinician_notes.strip() if clinician_notes else None
+        if cleaned_recs is not None:
+            row.accepted_recommendations = cleaned_recs
         row.promoted_at = now
         row.promoted_by_user_id = principal.user_id if principal.is_user else None
         row.updated_at = now
         session.flush()
+        saved_recs = list(getattr(row, "accepted_recommendations", None) or [])
         patient = session.get(PatientRow, patient_id)
         hospital_id = patient.hospital_id if patient is not None else None
         session.add(AuditEntryRow(
@@ -551,7 +712,8 @@ def promote_scenario(principal: Principal, patient_id: str,
             payload={"scenario_id": scenario_id,
                      "promoted_to_patient": row.promoted_to_patient,
                      "promoted_to_cardiologist": row.promoted_to_cardiologist,
-                     "clinician_notes": row.clinician_notes},
+                     "clinician_notes": row.clinician_notes,
+                     "accepted_recommendations_count": len(saved_recs)},
             timestamp=now,
             actor_user_id=(principal.user_id if principal.is_user else None),
             hospital_id=hospital_id,
@@ -563,6 +725,7 @@ def promote_scenario(principal: Principal, patient_id: str,
             "promoted_to_patient": row.promoted_to_patient,
             "promoted_to_cardiologist": row.promoted_to_cardiologist,
             "clinician_notes": row.clinician_notes,
+            "accepted_recommendations": saved_recs,
             "promoted_at": row.promoted_at,
             "promoted_by_user_id": row.promoted_by_user_id,
             "status": "promoted" if (row.promoted_to_patient or row.promoted_to_cardiologist) else "active",
@@ -601,6 +764,7 @@ def list_promoted_scenarios(principal: Principal, patient_id: str, *,
             "promoted_to_patient": bool(r.promoted_to_patient),
             "promoted_to_cardiologist": bool(r.promoted_to_cardiologist),
             "clinician_notes": r.clinician_notes,
+            "accepted_recommendations": list(getattr(r, "accepted_recommendations", None) or []),
             "promoted_at": r.promoted_at,
             "promoted_by_user_id": r.promoted_by_user_id,
             "created_at": r.created_at,
@@ -734,7 +898,7 @@ def message(principal: Principal, patient_id: str, text: str
                 "validation_status": {"deterministic": "True"},
             }
         explanation, explanation_source, claim_verification, slm_meta = _slm_explanation(
-            result, intent)
+            result, intent, patient_id=patient_id)
         validation_status = dict(result["validation_status"])
         validation_status["explanation_source"] = explanation_source
         validation_status["claim_verification"] = claim_verification
@@ -752,14 +916,60 @@ def message(principal: Principal, patient_id: str, text: str
     if action == "show_current":
         state = _state(patient_id)
         report = store.get_report(patient_id) or build_report(state)
+        theta = np.asarray(state.theta_mean, dtype=np.float64)
+        pressures = pressure_dict(*[float(x) for x in theta])
+        profile = _hemodynamic_profile(theta, pressures)
+        patient_ctx = _patient_clinical_context(patient_id)
+        deterministic_text = (
+            f"Current twin state ({profile['bp_category']}): "
+            f"{profile['SBP_mmhg']:.1f}/{profile['DBP_mmhg']:.1f} mmHg "
+            f"(MAP {profile['MAP_mmhg']:.1f}, PP {profile['PP_mmhg']:.1f} mmHg), "
+            f"HR {profile['HR_bpm']:.1f} bpm, CO {profile['CO_l_per_min']:.2f} L/min. "
+            f"Windkessel profile: R {profile['R_mmhg_s_per_ml']:.2f} mmHg*s/mL "
+            f"({profile['resistance_category'].replace('_', ' ')}), "
+            f"C {profile['C_ml_per_mmhg']:.2f} mL/mmHg "
+            f"({profile['compliance_category'].replace('_', ' ')})."
+        )
+        v_status: Dict[str, Any] = {"deterministic": "True"}
+        client = _ollama_client()
+        text_out = deterministic_text
+        if client is not None and hasattr(client, "generate"):
+            try:
+                from agents.agent_one import AgentOne
+                from app.services.claim_verifier import fact_numbers_from_text
+
+                summary_payload: Dict[str, Any] = {
+                    "hypothetical": False,
+                    "hemodynamics": profile,
+                    "patient_context": patient_ctx,
+                    "summary": report.get("summary", ""),
+                }
+                candidate = AgentOne(client).write_initial_report(summary_payload)
+                ok, _violations = verify_numeric_claims(candidate, {
+                    **summary_payload,
+                    "summary_numbers": (
+                        fact_numbers_from_text(summary_payload["summary"])
+                        + fact_numbers_from_text(deterministic_text)
+                    ),
+                })
+                if ok and candidate:
+                    text_out = candidate
+                    v_status["explanation_source"] = getattr(client, "provider_name", "ollama")
+                    v_status["claim_verification"] = "passed"
+                else:
+                    v_status["explanation_source"] = "deterministic_fallback"
+                    v_status["claim_verification"] = "claim_verification_failed"
+            except Exception as exc:
+                v_status["explanation_source"] = "deterministic_fallback"
+                v_status["claim_verification"] = "error"
+                v_status["llm_error"] = str(exc)[:180]
         return {
             "patient_id": patient_id,
             "type": "show_current",
-            "text": "Current analysis shown from the persisted twin state; "
-                    "no hypothetical changes applied.",
+            "text": text_out,
             "action": intent,
             "report": report,
-            "validation_status": {"deterministic": "True"},
+            "validation_status": v_status,
         }
     if action == "list_options":
         return {

@@ -14,7 +14,7 @@ not proof of real-world physiological accuracy. See planc_readme.md.
 Two modes:
     --backbone features : 12 hand-crafted features -> FeatureBackbone.
                           But note: the CANONICAL deployed artifact is the
-                          FINE-TUNED backbone (backbone_features_best.ckpt),
+                          FINE-TUNED backbone (cardiosynx_sensor.ckpt),
                           so by default this mode evaluates the fine-tuned
                           artifact; --ckpt can point at any checkpoint.
     --backbone cnn     : raw ECG+PPG -> waveform CNN (backbone_best.ckpt),
@@ -140,7 +140,7 @@ def _ecg_ppg(theta, i):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--backbone", choices=["features", "cnn"], default="features")
-    ap.add_argument("--ckpt", default="./backbone_features_best.ckpt",
+    ap.add_argument("--ckpt", default="./cardiosynx_sensor.ckpt",
                     help="features-mode checkpoint (default canonical fine-tuned)")
     ap.add_argument("--n-test", type=int, default=300)
     args = ap.parse_args()

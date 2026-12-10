@@ -342,6 +342,149 @@ class OpenAICompatibleClient(LLMClient):
             raise LLMUnavailable(f"LLM API request failed: {exc}") from exc
 
 
+DEFAULT_GEMINI_MODEL = "gemini-4-hydrogen"
+
+
+class GeminiInteractionsClient(LLMClient):
+    """Google Gemini Interactions API client (google-genai >= 3.8.0).
+
+    Always passes ``store=False`` so patient-derived clinical context is not
+    retained server-side.
+    """
+
+    provider_name = "gemini"
+
+    def __init__(
+        self,
+        api_key: str,
+        model: str = DEFAULT_GEMINI_MODEL,
+        timeout: float = 25.0,
+        thinking_level: str | None = None,
+    ):
+        if not api_key or not str(api_key).strip():
+            raise ValueError("GEMINI_API_KEY must be set for GeminiInteractionsClient")
+        self.api_key = str(api_key).strip()
+        self.model = str(model or DEFAULT_GEMINI_MODEL).strip()
+        self.timeout = float(timeout)
+        cleaned_level = str(thinking_level).strip().lower() if thinking_level else ""
+        self.thinking_level = (
+            cleaned_level if cleaned_level in ("minimal", "low", "medium", "high")
+            else None
+        )
+        self._client = None
+
+    def _sdk_client(self):
+        if self._client is not None:
+            return self._client
+        try:
+            from google import genai
+        except ImportError as exc:
+            raise LLMUnavailable(
+                "google-genai SDK is not installed; install `google-genai>=3.8.0`"
+            ) from exc
+        client = genai.Client(api_key=self.api_key)
+        if not hasattr(client, "interactions"):
+            raise LLMUnavailable(
+                "installed google-genai SDK does not expose the Interactions API; "
+                "upgrade to `google-genai>=3.8.0`"
+            )
+        self._client = client
+        return client
+
+    @staticmethod
+    def _extract_text(interaction) -> str:
+        text = getattr(interaction, "output_text", None)
+        if isinstance(text, str) and text.strip():
+            return text.strip()
+        parts: list[str] = []
+        for item in getattr(interaction, "outputs", None) or ():
+            t = getattr(item, "text", None)
+            if isinstance(t, str) and t:
+                parts.append(t)
+        if not parts:
+            for step in getattr(interaction, "steps", None) or ():
+                if getattr(step, "type", None) != "model_output":
+                    continue
+                for block in getattr(step, "content", None) or ():
+                    t = getattr(block, "text", None)
+                    if isinstance(t, str) and t:
+                        parts.append(t)
+        combined = "".join(parts).strip()
+        if not combined:
+            raise ValueError("empty text in Gemini interaction response")
+        return combined
+
+    def _generation_config(self, max_output_tokens: int) -> dict:
+        cfg: dict = {"max_output_tokens": int(max_output_tokens)}
+        if self.thinking_level:
+            cfg["thinking_level"] = self.thinking_level
+        return cfg
+
+    @staticmethod
+    def _format_messages(messages: list):
+        if len(messages) == 1 and isinstance(messages[0], dict):
+            return str(messages[0].get("content", ""))
+        formatted = []
+        for msg in messages:
+            if not isinstance(msg, dict):
+                continue
+            role = "user" if msg.get("role") == "user" else "model"
+            formatted.append({"role": role, "content": str(msg.get("content", ""))})
+        return formatted or ""
+
+    def complete_json(self, system: str, messages: list, schema: dict) -> str:
+        client = self._sdk_client()
+        payload_input = self._format_messages(messages)
+        kwargs = {
+            "model": self.model,
+            "input": payload_input,
+            "store": False,
+            "response_format": schema,
+            "response_mime_type": "application/json",
+            "generation_config": self._generation_config(1024),
+            "timeout": self.timeout,
+        }
+        if system:
+            kwargs["system_instruction"] = system
+        try:
+            try:
+                interaction = client.interactions.create(**kwargs)
+            except Exception as first_exc:
+                # Some preview/custom models reject strict response_format schemas;
+                # fall back once to system-prompt-enforced JSON while keeping store=False.
+                if "schema" in str(first_exc).lower() or "response_format" in str(first_exc).lower():
+                    kwargs.pop("response_format", None)
+                    kwargs.pop("response_mime_type", None)
+                    interaction = client.interactions.create(**kwargs)
+                else:
+                    raise
+            return self._extract_text(interaction)
+        except LLMUnavailable:
+            raise
+        except Exception as exc:
+            raise LLMUnavailable(f"Gemini API request failed: {exc}") from exc
+
+    def generate(self, prompt: str, system: str = "", temperature: float = 0.2) -> str:
+        del temperature  # Deprecated in Gemini 4 Interactions GenerationConfig.
+        client = self._sdk_client()
+        kwargs = {
+            "model": self.model,
+            "input": prompt,
+            "store": False,
+            "generation_config": self._generation_config(2048),
+            "timeout": self.timeout,
+        }
+        if system:
+            kwargs["system_instruction"] = system
+        try:
+            interaction = client.interactions.create(**kwargs)
+            return self._extract_text(interaction)
+        except LLMUnavailable:
+            raise
+        except Exception as exc:
+            raise LLMUnavailable(f"Gemini API request failed: {exc}") from exc
+
+
 class ScriptedClient(LLMClient):
     """Test double: returns canned replies in order (dicts are JSON-encoded)."""
 

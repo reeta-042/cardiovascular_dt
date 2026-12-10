@@ -160,31 +160,98 @@ def _ollama_status() -> dict:
 
 
 def _llm_api_status() -> dict:
-    """Hosted OpenAI-compatible LLM API (optional fallback when Ollama is off)."""
-    api_key = (
+    """Hosted LLM API (Google Gemini Interactions API or OpenAI-compatible)."""
+    provider_pref = (
+        os.environ.get("LLM_PROVIDER") or settings.llm_provider or "auto"
+    ).strip().lower()
+    gemini_key = (
+        os.environ.get("GEMINI_API_KEY")
+        or os.environ.get("GOOGLE_API_KEY")
+        or settings.gemini_api_key
+    )
+    generic_key = (
         os.environ.get("LLM_API_KEY")
         or os.environ.get("GROQ_API_KEY")
         or os.environ.get("QWEN_API_KEY")
         or os.environ.get("OPENAI_API_KEY")
         or settings.llm_api_key
     )
+    model_env = (os.environ.get("LLM_API_MODEL") or "").strip()
+    use_gemini = (
+        provider_pref == "gemini"
+        or (
+            provider_pref == "auto"
+            and (
+                bool(gemini_key and str(gemini_key).strip())
+                or (
+                    bool(generic_key and str(generic_key).strip())
+                    and model_env.lower().startswith(("gemini-", "gemma-", "models/"))
+                )
+            )
+        )
+    )
     raw_enabled = os.environ.get("LLM_API_ENABLED")
     enabled = (
         raw_enabled.strip().lower() in ("1", "true", "yes", "on")
         if raw_enabled is not None else settings.llm_api_enabled
     )
-    configured = bool(api_key and str(api_key).strip())
+    if use_gemini:
+        key = gemini_key or generic_key
+        configured = bool(key and str(key).strip())
+        gemini_model = (
+            os.environ.get("GEMINI_MODEL")
+            or (model_env if (provider_pref == "gemini" or model_env.lower().startswith(("gemini-", "gemma-", "models/"))) else None)
+            or settings.gemini_model
+        )
+        return {
+            "ok": True,
+            "provider": "gemini",
+            "store": False,
+            "sdk_installed": importlib.util.find_spec("google.genai") is not None,
+            "enabled": bool(enabled and configured),
+            "configured": configured,
+            "required": False,
+            "optional": True,
+            "model": gemini_model,
+            "note": (
+                "active when Ollama is disabled"
+                if (enabled and configured) else "deterministic fallback active"
+            ),
+        }
+    configured = bool(generic_key and str(generic_key).strip())
     return {
         "ok": True,
+        "provider": "openai_compatible" if configured else "none",
         "enabled": bool(enabled and configured),
         "configured": configured,
         "required": False,
         "optional": True,
-        "model": os.environ.get("LLM_API_MODEL") or settings.llm_api_model,
+        "model": model_env or settings.llm_api_model,
         "base_url": (os.environ.get("LLM_API_URL") or settings.llm_api_url).rstrip("/"),
         "note": (
             "active when Ollama is disabled"
-            if (enabled and configured) else "deterministic fallback active"),
+            if (enabled and configured) else "deterministic fallback active"
+        ),
+    }
+
+
+def _notifications_status() -> dict:
+    """Optional SMS/Push patient notification channel health."""
+    provider = (os.environ.get("SMS_PROVIDER") or settings.sms_provider or "sandbox").strip().lower()
+    sms_configured = (
+        bool(os.environ.get("TWILIO_ACCOUNT_SID") or settings.twilio_account_sid)
+        and bool(os.environ.get("TWILIO_AUTH_TOKEN") or settings.twilio_auth_token)
+        if provider == "twilio"
+        else bool(os.environ.get("SMS_API_KEY") or settings.sms_api_key)
+    )
+    return {
+        "ok": True,
+        "required": False,
+        "optional": True,
+        "sms_provider": provider,
+        "sms_live": bool(provider != "sandbox" and sms_configured),
+        "push": "expo_and_fcm" if (os.environ.get("FCM_SERVER_KEY") or settings.fcm_server_key) else "expo",
+        "note": "live SMS configured" if (provider != "sandbox" and sms_configured) else "SMS running in sandbox log mode",
     }
 
 
@@ -236,6 +303,7 @@ def component_status() -> dict:
     components["database"] = _database_status()
     components["ollama"] = _ollama_status()
     components["llm_api"] = _llm_api_status()
+    components["notifications"] = _notifications_status()
     components["object_store"] = _object_store_status()
     tesseract = shutil.which("tesseract")
     components["tesseract_binary"] = {

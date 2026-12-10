@@ -95,6 +95,7 @@ class ScenarioResponse(BaseModel):
     promoted_to_patient: bool = False
     promoted_to_cardiologist: bool = False
     clinician_notes: Optional[str] = None
+    accepted_recommendations: List[str] = Field(default_factory=list)
     promoted_at: Optional[float] = None
     promoted_by_user_id: Optional[str] = None
     created_at: Optional[float] = None
@@ -107,6 +108,7 @@ class ScenarioPromoteRequest(BaseModel):
     share_with_patient: bool = False
     share_with_cardiologist: bool = False
     clinician_notes: Optional[str] = Field(default=None, max_length=1000)
+    accepted_recommendations: Optional[List[str]] = Field(default=None, max_length=20)
 
 
 class ScenarioPromoteResponse(BaseModel):
@@ -115,6 +117,7 @@ class ScenarioPromoteResponse(BaseModel):
     promoted_to_patient: bool
     promoted_to_cardiologist: bool
     clinician_notes: Optional[str] = None
+    accepted_recommendations: List[str] = Field(default_factory=list)
     promoted_at: Optional[float] = None
     promoted_by_user_id: Optional[str] = None
     status: str

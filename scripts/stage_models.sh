@@ -8,8 +8,8 @@ DEST="${CARDIOTWIN_MODEL_DIR:-$ROOT/models}"
 mkdir -p "$DEST"
 
 for artifact in \
-    backbone_features_best.ckpt \
-    backbone_weights.npz \
+    cardiosynx_sensor.ckpt \
+    cardiosynx_sensor_weights.npz \
     cardiosynx.ckpt \
     cardiosynx_weights.npz \
     deploy_feature_stats.npz \

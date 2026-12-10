@@ -66,7 +66,7 @@ def main():
                     help="per-epoch multiplier on the rehearse weight < 1 anneals it")
     ap.add_argument("--rehearse-floor", type=float, default=0.0,
                     help="floor on the rehearse weight during annealing")
-    ap.add_argument("--out", default="./backbone_features_best.ckpt",
+    ap.add_argument("--out", default="./cardiosynx_sensor.ckpt",
                     help="checkpoint output path for the best-epoch weights")
     args = ap.parse_args()
 

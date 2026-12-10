@@ -77,7 +77,8 @@ def promote_scenario(patient_id: str, scenario_id: str,
         principal, patient_id, scenario_id,
         share_with_patient=payload.share_with_patient,
         share_with_cardiologist=payload.share_with_cardiologist,
-        clinician_notes=payload.clinician_notes)
+        clinician_notes=payload.clinician_notes,
+        accepted_recommendations=payload.accepted_recommendations)
 
 
 
