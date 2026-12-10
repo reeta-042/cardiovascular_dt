@@ -261,8 +261,10 @@ class DatabasePatientStore:
         with session_scope() as session:
             rows = session.query(ClinicalRecordRow).filter(
                 ClinicalRecordRow.patient_id == patient_id,
-            ).order_by(ClinicalRecordRow.id.desc()).limit(limit).offset(
-                offset).all()
+            ).order_by(
+                ClinicalRecordRow.created_at.desc(),
+                ClinicalRecordRow.record_id.desc(),
+            ).limit(limit).offset(offset).all()
             return [copy.deepcopy(row.payload) for row in rows]
 
     def put_fusion(self, patient_id: str, fusion: Dict[str, Any]) -> None:

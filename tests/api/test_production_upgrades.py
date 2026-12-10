@@ -467,6 +467,24 @@ class ProductionUpgradesTests(unittest.TestCase):
         db_store.max_patients = 500
         db_store.audit = AuditLog(None)
         db_store.engine = get_engine()
+        db_store.put_record({
+            "record_id": f"rec-1-{pid[:8]}",
+            "patient_id": pid,
+            "status": "validated",
+            "source": "manual_cuff",
+            "static": {"sbp": 140.0, "dbp": 88.0},
+        })
+        db_store.put_record({
+            "record_id": f"rec-2-{pid[:8]}",
+            "patient_id": pid,
+            "status": "validated",
+            "source": "manual_cuff",
+            "static": {"sbp": 132.0, "dbp": 84.0},
+        })
+        recs = db_store.list_records(pid, limit=10)
+        self.assertEqual(len(recs), 2)
+        self.assertEqual(recs[0]["static"]["sbp"], 132.0)
+
         for i in range(6):
             db_store.put_observation(pid, {
                 "observation_id": f"db-obs-{i}",
