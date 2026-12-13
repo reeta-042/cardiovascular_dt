@@ -60,6 +60,8 @@ RENDER_512MB_GUIDE.md
 
 # --- Generated data, datasets, and model artifacts --------------------------
 /models/
+/archived_models/
+/training_notebooks/
 /artifacts/
 /cardiotwin_population_data/
 /dataset/

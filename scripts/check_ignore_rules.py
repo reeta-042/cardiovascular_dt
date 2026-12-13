@@ -51,6 +51,8 @@ IGNORED_PATHS = (
     "audit/entry.json",
     "logs/api.log",
     "models/cardiosynx_sensor.ckpt",
+    "archived_models/v1_baseline/cardiosynx.ckpt",
+    "training_notebooks/01_ehr_prior_calibration_audit.ipynb",
     "artifacts/export.tar",
     "raw_uploads/packet.bin",
     "waveforms/ecg.npy",

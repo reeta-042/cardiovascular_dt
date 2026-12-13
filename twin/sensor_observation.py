@@ -72,10 +72,10 @@ _SPANS = THETA_BOUNDS[:, 1] - THETA_BOUNDS[:, 0]
 # Precomputed with calibrate() using the serving checkpoint. The source
 # datasets are for offline calibration and tests, not runtime inference.
 _DEPLOYED_VARIANCES = {
-    "HR": 25.030862177540062,
-    "R": 0.13966007632858454,
-    "C": 0.055797755970080506,
-    "SV": 1260.1630243060347,
+    "HR": 20.909024100751186,
+    "R": 0.157317052449849,
+    "C": 0.02943283245645013,
+    "SV": 1377.8492898138882,
 }
 
 _CACHE: Dict[str, Any] = {}
@@ -246,7 +246,7 @@ def features_to_theta(features: Sequence[float]) -> np.ndarray:
     if not np.all(np.isfinite(x)):
         raise ObservationError("features contain NaN/Inf")
     mean, std = _feature_stats()
-    xn = (x - mean) / std
+    xn = np.clip((x - mean) / std, -5.0, 5.0)
 
     if _use_numpy_backend(BACKBONE_WEIGHTS_PATH):
         weights = _load_npz_mlp("backbone_npz", BACKBONE_WEIGHTS_PATH)
@@ -304,7 +304,7 @@ def features_and_prior_to_theta(
         raise ObservationError("features or prior contain NaN/Inf")
 
     feature_mean, feature_std = _feature_stats()
-    feature_norm = (x - feature_mean) / feature_std
+    feature_norm = np.clip((x - feature_mean) / feature_std, -5.0, 5.0)
     mean_unit = (mean - THETA_BOUNDS[:, 0]) / _SPANS
     sigma_unit = np.sqrt(np.maximum(np.diag(cov), 0.0)) / _SPANS
     prior_quality = float(np.clip(prior_quality, 0.0, 1.0))

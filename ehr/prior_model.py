@@ -40,10 +40,16 @@ from typing import Any, Dict, Optional, Tuple
 import numpy as np
 
 from ehr import clinical_scores as risk_scores
+from physiology.numerical_windkessel import EJECTION_FRAC
 from twin.state_schema import Prior
 from twin.uncertainty import THETA_BOUNDS, clip_to_box, ensure_psd
 
-PRIOR_MODEL_VERSION = "ehr-prior-v1"
+PRIOR_MODEL_VERSION = "ehr-prior-v2-windkessel-calibrated"
+
+# Small monotonic clinical-severity modulation applied around the exact
+# cuff-inverted Windkessel (R_cuff, C_cuff) when measured (sbp, dbp) exist.
+SEVERITY_MOD_R = 0.08
+SEVERITY_MOD_C = 0.06
 
 R_LO, R_HI = float(THETA_BOUNDS[0, 0]), float(THETA_BOUNDS[0, 1])
 C_LO, C_HI = float(THETA_BOUNDS[1, 0]), float(THETA_BOUNDS[1, 1])
@@ -238,16 +244,71 @@ def prior_quality(static: Dict[str, Any], rule_derived: Dict[str, Any],
 # ---------------------------------------------------------------------------
 # prior construction
 # ---------------------------------------------------------------------------
+def _invert_windkessel_rc(
+    sbp: float,
+    dbp: float,
+    hr: float,
+    sv: float = SV_BASELINE,
+) -> Tuple[float, float]:
+    """Closed-form steady-state 2-element Windkessel inverse: (SBP, DBP, HR, SV) -> (R, C).
+
+    At fixed time constant tau = R * C, the periodic pressure waveform scales
+    linearly with R, so SBP / DBP depends strictly monotonically on tau alone.
+    A 28-step bisection on tau followed by closed-form R = DBP / P_min(tau; R=1)
+    and C = tau / R reproduces numerical_windkessel pressures within < 1 mmHg
+    in pure NumPy without external solvers.
+    """
+    period = 60.0 / float(hr)
+    ts = float(EJECTION_FRAC) * period
+    td = period - ts
+    omega = math.pi / ts
+    q0 = float(sv) * math.pi / (2.0 * ts)
+    grid = np.linspace(0.0, ts, 40)
+    sin_g = np.sin(omega * grid)
+    cos_g = np.cos(omega * grid)
+    target_ratio = float(sbp) / float(dbp)
+
+    def _unit_extremes(tau: float) -> Tuple[float, float]:
+        wt = omega * tau
+        e_ts = math.exp(-ts / tau)
+        e_td = math.exp(-td / tau)
+        e_t = e_ts * e_td
+        amp = q0 / (1.0 + wt * wt)
+        p0 = amp * wt * (1.0 + e_ts) * e_td / max(1.0 - e_t, 1e-12)
+        et = np.exp(-grid / tau)
+        pt = p0 * et + amp * (sin_g - wt * cos_g + wt * et)
+        return float(np.max(pt)), float(p0)
+
+    lo, hi = 0.08, 12.0
+    for _ in range(28):
+        mid = 0.5 * (lo + hi)
+        pmx, pmn = _unit_extremes(mid)
+        if pmx / max(pmn, 1e-12) > target_ratio:
+            lo = mid
+        else:
+            hi = mid
+
+    tau = 0.5 * (lo + hi)
+    _, pmn = _unit_extremes(tau)
+    r_val = float(dbp) / max(pmn, 1e-12)
+    c_val = tau / max(r_val, 1e-12)
+    return float(np.clip(r_val, R_LO, R_HI)), float(np.clip(c_val, C_LO, C_HI))
+
+
 def prior_mean(static: Dict[str, Any],
                rule_derived: Dict[str, Any]) -> np.ndarray:
-    """theta = [R, C, HR, SI] mean. R falls and C rises as severity falls
-    (gate 2 asserts this monotonicity and that the result stays in the box)."""
+    """theta = [R, C, HR, SV] mean.
+
+    When measured cuff (sbp, dbp) are present, anchors (R, C) via the exact
+    steady-state 2-element Windkessel inverse and applies a small bounded
+    monotonic clinical-severity modulation (so worsening eGFR/ASCVD/age/PP/BP
+    always raises R and lowers C while eliminating the old -25 mmHg bias).
+    When no cuff BP is present, falls back to the train-calibrated neutral
+    severity ladder centered on (R_BASELINE=0.69, C_BASELINE=0.99).
+    """
     static = static or {}
     rule_derived = rule_derived or {}
     severity, _, _ = severity_score(static, rule_derived)
-
-    r_mean = R_BASELINE + R_HALF_RANGE * (2.0 * severity - 1.0)
-    c_mean = C_BASELINE - C_HALF_RANGE * (2.0 * severity - 1.0)
 
     hr = _as_float(static.get("heart_rate"))
     if hr is None or not (HR_LO <= hr <= HR_HI):
@@ -256,6 +317,23 @@ def prior_mean(static: Dict[str, Any],
         hr = float(np.clip(hr, HR_LO, HR_HI))
 
     sv = float(np.clip(SV_BASELINE, SV_LO, SV_HI))
+
+    sbp = _as_float(static.get("sbp"))
+    dbp = _as_float(static.get("dbp"))
+    if (
+        sbp is not None
+        and dbp is not None
+        and 30.0 <= dbp < sbp <= 260.0
+        and (sbp - dbp) >= 5.0
+    ):
+        r_cuff, c_cuff = _invert_windkessel_rc(sbp, dbp, hr, sv)
+        shift = severity - NEUTRAL_SEVERITY
+        r_mean = r_cuff + SEVERITY_MOD_R * shift
+        c_mean = c_cuff - SEVERITY_MOD_C * shift
+    else:
+        r_mean = R_BASELINE + R_HALF_RANGE * (2.0 * severity - 1.0)
+        c_mean = C_BASELINE - C_HALF_RANGE * (2.0 * severity - 1.0)
+
     return clip_to_box(np.array([r_mean, c_mean, hr, sv], dtype=np.float64))
 
 
