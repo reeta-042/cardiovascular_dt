@@ -145,7 +145,7 @@ export function VitalsTrendsScreen({ navigation }: Props) {
         <View style={{ flex: 1, paddingRight: spacing.sm }}>
           <AppText variant="bodyStrong">Aortic pressure waveform</AppText>
           <AppText variant="small" color={colors.muted} style={{ marginTop: 2, lineHeight: 18 }}>
-            Inspect the model-solved P(t) curve behind your twin.
+            See the pressure curve estimated from your readings.
           </AppText>
         </View>
         <Ionicons name="arrow-forward" size={17} color={colors.ink} />

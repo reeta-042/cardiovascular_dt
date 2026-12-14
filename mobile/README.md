@@ -1,10 +1,8 @@
-# CardioTwin Mobile (Expo)
+# CardioSynX Mobile (Expo)
 
-React Native / Expo client for CardioTwin. This branch starts with the Expo-first
-milestone: full navigation, auth, patient and clinician flows, REST integration,
-deep links, charts and the live WebSocket viewer.
-
-Native Bluetooth is deliberately deferred to the prebuild milestone.
+React Native / Expo client for CardioSynX: navigation, auth, patient and
+clinician flows, REST integration, deep links, charts, the live waveform viewer
+and direct recording from the CardioSynX wearable over Bluetooth.
 
 ## Run
 
@@ -16,8 +14,8 @@ npm start
 ```
 
 Then press `a` (Android), `i` (iOS, macOS), or scan the QR with Expo Go.
-Expo Go is enough for the JavaScript flows. Native config, a release-like build
-and BLE capture need a development or preview build.
+Expo Go is enough for the JavaScript flows. Wearable recording uses native
+Bluetooth, so it needs a development or preview build.
 
 The app now ships with `expo-dev-client`. To force Expo Go for JS-only work:
 
@@ -56,38 +54,42 @@ npx eas-cli@latest build --platform android --profile preview
 
 ### Patient
 - Login, register (patient/staff), password reset request + confirm
-- Hospital onboarding with `cardiotwin://link?code=...` deep link, QR scanner
+- Hospital onboarding with `cardiosynx://link?code=...` deep link, QR scanner
   and manual CT-XXXXXX entry
-- Consent and raw-retention selection
+- Consent and recording-retention selection
 - Digital twin dashboard: BP/HR hero, ACC/AHA badge, red flags, plain-language
-  summary, guideline guidance, prognosis, promoted clinician scenarios
-- Trends: 24h / 7d / 30d min-mean-max bands and aortic P(t) waveform
+  summary, guideline guidance and prognosis
+- Trends: 24h / 7d / 30d min-mean-max bands and aortic pressure waveform
 - EHR records list, document upload (PDF/image -> server OCR), manual vitals and
   labs, seed-as-prior + predict
-- What-if assistant: chat plus parameter simulation and baseline/scenario chart
-- Profile: consent, access grants, sessions, JSON export, sign out
+- Wearable: scan, connect, live heart signal and pulse view, 30-second
+  recording, offline storage, upload and batch sync
+- Profile: consent, access grants, sessions, data export, sign out
 
 ### Clinician
 - Triage board with hospital switcher, KPIs, filters, my-patients-only
 - Patient detail with Tier 2 hemodynamics, validation badges, prognosis, actions
 - Tier 3 cardiologist dossier
-- Live WebSocket telemetry viewer (ECG/PPG + vitals)
-- What-if simulation with promote-to-patient/cardiologist
+- Live monitor for shared patient waveforms and vitals
+- What-if simulation with cardiologist-dossier promotion (clinician-only)
 - Audit trail
 - Patient directory, onboarding and EHR intake
 - Link code generation/sharing/revocation
-- ESP32 device registration, pairing, credential rotation, revocation
+- Wearable registration, pairing, credential rotation, revocation
 - Hospital settings and member invitations (admin roles)
 
-## Intentional gaps (next milestones)
+## Wearable protocol
 
-1. **BLE capture** - `react-native-ble-plx`, CTB1 encoder, CRC-32/SHA-256,
-   chunk reassembly, offline `.bin` queue. Requires `expo prebuild` / dev client.
-2. **QR rendering for link codes** - codes are generated and shared as text plus
-   their `cardiotwin://` payload today; add `react-native-qrcode-svg` with the
-   dev client.
-3. **Push notifications** - for red-flag alerts and clinician assignments.
-4. **Automated tests** - React Query hooks and CTB1 encoder unit tests.
+The Bluetooth contract lives in **[BLE_PROTOCOL.md](./BLE_PROTOCOL.md)**: GATT
+UUIDs, notification framing, control commands, sample format and the CTB1
+recording layout. The phone never simulates samples: a recording is built only
+from data the wearable sends, verified against its checksums, saved as a
+`.bin` file and uploaded to the backend.
+
+## Remaining gaps
+
+1. **Push notifications** - for red-flag alerts and clinician assignments.
+2. **Automated tests** - React Query hooks and encoder unit tests.
 
 ## Brand assets
 
@@ -105,19 +107,21 @@ foreground are transparent.
 ```text
 src/
   api/          client (JWT refresh, StageError), auth, patients, hospitals, devices, assistant
+  ble/          Bluetooth controller, frames, CTB1 encoder, offline queue, store
   store/        auth session, deep-link code
   navigation/   auth, onboarding, patient tabs, doctor tabs, profile
   screens/      auth, onboarding, patient, doctor, profile
-  components/   design system, BP badge, validation badge, red flags, charts
+  components/   design system, BP badge, validation badge, red flags, charts, live waveform
   lib/          formatting and BP helpers
   theme/        colors, spacing, typography
 ```
 
 ## Clinical UI guardrails
 
+- Simulations are clinician-only. The patient app has no what-if or scenario feed.
 - Numbers flagged `validated: false` render the "unvalidated research estimate"
   badge (R, C, SV, eGFR, ASCVD).
-- Every what-if surface shows the hypothetical banner.
+- Every clinician simulation surface shows the hypothetical banner.
 - Missing twin data shows the server's explicit reason instead of interpolating.
 - `/patients/{id}/analysis` returning `report_not_found` renders the onboarding
   checklist instead of an error.

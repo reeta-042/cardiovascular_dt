@@ -70,12 +70,12 @@ export function EhrUploadScreen({ navigation, route }: Props) {
         queryClient.invalidateQueries({ queryKey: ['reports', patientId] }),
         queryClient.invalidateQueries({ queryKey: ['trends', patientId] }),
       ]);
-      Alert.alert('Twin updated', 'OCR extraction was seeded as a prior and the twin was re-estimated.', [
+      Alert.alert('Twin updated', 'The extracted values were saved and your twin was updated.', [
         { text: 'OK', onPress: () => navigation.goBack() },
       ]);
     },
     onError: (error) => {
-      Alert.alert('Could not seed the twin', error instanceof Error ? error.message : 'Try again.');
+      Alert.alert('Could not update your twin', error instanceof Error ? error.message : 'Try again.');
     },
   });
 
@@ -95,7 +95,7 @@ export function EhrUploadScreen({ navigation, route }: Props) {
       <Card>
         <AppText variant="h3">Upload a clinic document</AppText>
         <AppText variant="small" color={colors.muted} style={{ marginTop: 4, lineHeight: 19 }}>
-          PDF, PNG, JPEG, TIFF or WebP up to {MAX_MB} MB. The server extracts labs and vitals with its OCR pipeline.
+          PDF, PNG, JPEG, TIFF or WebP up to {MAX_MB} MB. The server reads the document and extracts labs and vitals.
         </AppText>
         <Button label={picked ? 'Choose a different file' : 'Choose document'} variant="secondary" onPress={pick} style={{ marginTop: spacing.md }} />
         {picked ? (
@@ -123,7 +123,7 @@ export function EhrUploadScreen({ navigation, route }: Props) {
             <AppText variant="h3" color={colors.accent}>
               Extraction complete
             </AppText>
-            <Badge label="OCR" tone="success" dot />
+            <Badge label="Scanned" tone="success" dot />
           </View>
           <View style={{ marginTop: spacing.sm }}>
             <KeyValue label="Record" value={String(record.record_id || '--').slice(0, 8)} />
@@ -140,14 +140,14 @@ export function EhrUploadScreen({ navigation, route }: Props) {
               Missing fields: {record.quality.missing_fields.join(', ')}
             </AppText>
           ) : null}
-          <Button label="Seed twin & re-estimate" onPress={() => seedMutation.mutate()} loading={seedMutation.isPending} style={{ marginTop: spacing.md }} />
+          <Button label="Save & update twin" onPress={() => seedMutation.mutate()} loading={seedMutation.isPending} style={{ marginTop: spacing.md }} />
         </Card>
       ) : null}
 
       <Card tone="flat">
         <AppText variant="small" color={colors.muted} style={{ lineHeight: 19 }}>
-          Documents are processed server-side. Raw files follow your retention policy; derived values feed the twin
-          prior. Conflicts between OCR values are surfaced for clinician review.
+          Documents are processed by the service. Original files follow your retention choice; the extracted values
+          update your twin. Conflicting values are flagged for clinician review.
         </AppText>
       </Card>
     </Screen>

@@ -33,7 +33,7 @@ export function TrendBandChart({
     }));
   if (usable.length === 0) {
     return (
-      <View style={{ height, alignItems: 'center', justifyContent: 'center' }}>
+      <View style={{ height, width: '100%', alignItems: 'center', justifyContent: 'center' }}>
         <AppText variant="small" color={colors.muted}>
           No chart data for this period yet.
         </AppText>
@@ -87,7 +87,7 @@ export function TrendBandChart({
       accessibilityRole="image"
       accessibilityLabel={chartDescription(usable, unit)}
       onLayout={(event) => setWidth(event.nativeEvent.layout.width)}
-      style={{ height }}
+      style={{ height, width: '100%' }}
     >
       {width > 0 ? (
         <Svg width={width} height={height}>
@@ -203,7 +203,7 @@ export function Sparkline({ values, color = colors.ink }: { values: number[]; co
   const range = max - min || 1;
   const path = usable
     .map((v, i) => {
-      const x = (i / (values.length - 1)) * width;
+      const x = (i / (usable.length - 1)) * width;
       const y = 28 - ((v - min) / range) * 24;
       return (i === 0 ? 'M' : 'L') + x + ' ' + y;
     })
@@ -211,7 +211,7 @@ export function Sparkline({ values, color = colors.ink }: { values: number[]; co
   const lastX = width;
   const lastY = 28 - ((usable[usable.length - 1] - min) / range) * 24;
   return (
-    <View onLayout={(e) => setWidth(e.nativeEvent.layout.width)} style={{ height: 30, marginTop: spacing.xs }}>
+    <View onLayout={(e) => setWidth(e.nativeEvent.layout.width)} style={{ height: 30, width: '100%', marginTop: spacing.xs }}>
       {width > 0 ? (
         <Svg width={width} height={30}>
           <Path d={path} stroke={color} strokeWidth={2} fill="none" strokeLinecap="round" />

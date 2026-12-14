@@ -7,7 +7,6 @@ import { useNavigation } from '@react-navigation/native';
 import { colors, fonts } from '../theme';
 import { FloatingTabBar } from './FloatingTabBar';
 import type {
-  AssistantStackParamList,
   AuthStackParamList,
   DoctorTabsParamList,
   EhrStackParamList,
@@ -33,8 +32,6 @@ import { InitialConsentScreen } from '../screens/onboarding/InitialConsentScreen
 
 // Patient
 import { PatientHomeScreen } from '../screens/patient/PatientHomeScreen';
-import { PromotedScenariosScreen } from '../screens/patient/PromotedScenariosScreen';
-import { ScenarioDetailScreen } from '../screens/patient/ScenarioDetailScreen';
 import { WearableDashboardScreen } from '../screens/patient/WearableDashboardScreen';
 import { BleScannerScreen } from '../screens/patient/BleScannerScreen';
 import { UploadHistoryScreen } from '../screens/patient/UploadHistoryScreen';
@@ -43,7 +40,6 @@ import { AorticWaveformScreen } from '../screens/patient/AorticWaveformScreen';
 import { EhrRecordsScreen } from '../screens/patient/EhrRecordsScreen';
 import { EhrUploadScreen } from '../screens/patient/EhrUploadScreen';
 import { EhrManualEntryScreen } from '../screens/patient/EhrManualEntryScreen';
-import { WhatIfScreen } from '../screens/patient/WhatIfScreen';
 
 // Shared profile
 import { ProfileScreen } from '../screens/profile/ProfileScreen';
@@ -125,12 +121,6 @@ function HomeNavigator() {
   return (
     <HomeStack.Navigator screenOptions={{ ...headerOptions, headerRight: () => <ProfileHeaderButton /> }}>
       <HomeStack.Screen name="PatientHome" component={PatientHomeScreen} options={{ headerShown: false }} />
-      <HomeStack.Screen name="PromotedScenarios" component={PromotedScenariosScreen} options={{ title: 'Shared scenarios' }} />
-      <HomeStack.Screen
-        name="ScenarioDetail"
-        component={ScenarioDetailScreen}
-        options={({ route }) => ({ title: route.params.title || 'Scenario' })}
-      />
     </HomeStack.Navigator>
   );
 }
@@ -140,8 +130,8 @@ function WearableNavigator() {
   return (
     <WearableStack.Navigator screenOptions={{ ...headerOptions, headerRight: () => <ProfileHeaderButton /> }}>
       <WearableStack.Screen name="WearableDashboard" component={WearableDashboardScreen} options={{ headerShown: false }} />
-      <WearableStack.Screen name="BleScanner" component={BleScannerScreen} options={{ title: 'BLE devices' }} />
-      <WearableStack.Screen name="UploadHistory" component={UploadHistoryScreen} options={{ title: 'Upload history' }} />
+      <WearableStack.Screen name="BleScanner" component={BleScannerScreen} options={{ title: 'Wearables' }} />
+      <WearableStack.Screen name="UploadHistory" component={UploadHistoryScreen} options={{ title: 'Reading history' }} />
     </WearableStack.Navigator>
   );
 }
@@ -167,15 +157,6 @@ function EhrNavigator() {
   );
 }
 
-const AssistantStack = createNativeStackNavigator<AssistantStackParamList>();
-function AssistantNavigator() {
-  return (
-    <AssistantStack.Navigator screenOptions={{ ...headerOptions, headerRight: () => <ProfileHeaderButton /> }}>
-      <AssistantStack.Screen name="WhatIf" component={WhatIfScreen} options={{ headerShown: false }} />
-    </AssistantStack.Navigator>
-  );
-}
-
 const PatientTabs = createBottomTabNavigator<PatientTabsParamList>();
 
 function tabIcon(name: keyof typeof Ionicons.glyphMap, focusedName: keyof typeof Ionicons.glyphMap) {
@@ -194,7 +175,6 @@ export function PatientTabsNavigator() {
       <PatientTabs.Screen name="WearableTab" component={WearableNavigator} options={{ title: 'Wearable', tabBarIcon: tabIcon('bluetooth-outline', 'bluetooth') }} />
       <PatientTabs.Screen name="TrendsTab" component={TrendsNavigator} options={{ title: 'Trends', tabBarIcon: tabIcon('trending-up-outline', 'trending-up') }} />
       <PatientTabs.Screen name="EhrTab" component={EhrNavigator} options={{ title: 'EHR', tabBarIcon: tabIcon('document-text-outline', 'document-text') }} />
-      <PatientTabs.Screen name="AssistantTab" component={AssistantNavigator} options={{ title: 'What-if', tabBarIcon: tabIcon('chatbubbles-outline', 'chatbubbles') }} />
     </PatientTabs.Navigator>
   );
 }

@@ -1,7 +1,7 @@
 import { DefaultTheme, type Theme } from '@react-navigation/native';
 
 /**
- * CardioTwin visual system
+ * CardioSynX visual system
  * ------------------------
  * Porcelain paper, near-black ink and one arterial accent. Data is set in
  * tabular figures, headlines in Instrument Serif. The dark "instrument" panels

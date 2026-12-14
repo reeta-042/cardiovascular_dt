@@ -50,11 +50,11 @@ export function EhrRecordsScreen({ navigation }: Props) {
         queryClient.invalidateQueries({ queryKey: ['trends', patientId] }),
       ]);
       setSeedingId(null);
-      Alert.alert('Twin updated', 'The record was used as a prior and the digital twin was re-estimated.');
+      Alert.alert('Twin updated', 'The record was used as a starting point and your digital twin was updated.');
     },
     onError: (error) => {
       setSeedingId(null);
-      Alert.alert('Could not seed the twin', error instanceof Error ? error.message : 'Try again.');
+      Alert.alert('Could not update your twin', error instanceof Error ? error.message : 'Try again.');
     },
   });
 
@@ -63,11 +63,11 @@ export function EhrRecordsScreen({ navigation }: Props) {
       <ScreenIntro
         kicker="Records"
         title="EHR & labs"
-        subtitle="Clinic documents, OCR extractions and the priors that calibrate your twin."
+        subtitle="Clinic documents, extracted values and the readings that guide your twin."
       />
 
       <View style={{ flexDirection: 'row', gap: spacing.sm }}>
-        <EntryTile icon="cloud-upload-outline" label="Upload document" caption="PDF or image · OCR" onPress={() => navigation.navigate('EhrUpload')} />
+        <EntryTile icon="cloud-upload-outline" label="Upload document" caption="PDF or image · scanned" onPress={() => navigation.navigate('EhrUpload')} />
         <EntryTile icon="create-outline" label="Manual entry" caption="Vitals & labs" onPress={() => navigation.navigate('EhrManualEntry')} />
       </View>
 
@@ -76,7 +76,7 @@ export function EhrRecordsScreen({ navigation }: Props) {
       {query.data && query.data.records.length === 0 ? (
         <EmptyState
           title="No EHR records yet"
-          message="A baseline clinic reading or lab record is required before wearable predictions can update your twin."
+          message="A clinic reading or lab record is needed before wearable recordings can update your twin."
           action={<Button label="Add manual vitals" onPress={() => navigation.navigate('EhrManualEntry')} />}
         />
       ) : null}
@@ -146,7 +146,7 @@ export function EhrRecordsScreen({ navigation }: Props) {
             ) : null}
 
             <Button
-              label="Use as twin prior"
+              label="Use as starting reading"
               variant="secondary"
               size="sm"
               onPress={() => seedMutation.mutate(recordId)}

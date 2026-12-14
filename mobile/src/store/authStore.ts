@@ -11,8 +11,8 @@ import {
 } from '../api/session';
 import type { TokenResponse, User } from '../types/api';
 
-const HOSPITAL_KEY = 'cardiotwin.active_hospital';
-const PATIENT_KEY = 'cardiotwin.active_patient';
+const HOSPITAL_KEY = 'cardiosynx.active_hospital';
+const PATIENT_KEY = 'cardiosynx.active_patient';
 
 export type AuthStatus = 'loading' | 'signedOut' | 'signedIn';
 

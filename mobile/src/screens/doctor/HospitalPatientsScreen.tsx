@@ -69,7 +69,7 @@ export function HospitalPatientsScreen({ navigation }: Props) {
       <TextField
         value={search}
         onChangeText={setSearch}
-        placeholder="Search name, external ID or UUID"
+        placeholder="Search name, external ID or patient ID"
         containerStyle={{ marginBottom: spacing.md }}
       />
 

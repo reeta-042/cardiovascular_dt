@@ -81,7 +81,7 @@ export function EhrManualEntryScreen({ navigation, route }: Props) {
         queryClient.invalidateQueries({ queryKey: ['trends', patientId] }),
         queryClient.invalidateQueries({ queryKey: ['records', patientId] }),
       ]);
-      Alert.alert('Reading saved', 'The prior was seeded and your digital twin was re-estimated.', [
+      Alert.alert('Reading saved', 'Your starting reading was saved and your digital twin was updated.', [
         { text: 'OK', onPress: () => navigation.goBack() },
       ]);
     },
@@ -122,7 +122,7 @@ export function EhrManualEntryScreen({ navigation, route }: Props) {
       <Card>
         <AppText variant="h3">Required vitals</AppText>
         <AppText variant="small" color={colors.muted} style={{ marginTop: 4, marginBottom: spacing.md }}>
-          These four values seed the baseline prior used by the digital twin.
+          These four values give your digital twin its starting point.
         </AppText>
         <View style={{ flexDirection: 'row', gap: spacing.sm }}>
           <TextField label="SBP (mmHg)" value={sbp} onChangeText={setSbp} keyboardType="number-pad" placeholder="120" containerStyle={{ flex: 1 }} />
@@ -182,7 +182,7 @@ export function EhrManualEntryScreen({ navigation, route }: Props) {
 
       <Card tone="flat">
         <AppText variant="small" color={colors.muted} style={{ lineHeight: 19 }}>
-          Manual values are stored as an EHR record, then used as the twin prior. Readings are attributed to your
+          Manual values are saved as a clinic record, then used to update your twin. Readings are attributed to your
           account in the clinical audit trail.
         </AppText>
       </Card>

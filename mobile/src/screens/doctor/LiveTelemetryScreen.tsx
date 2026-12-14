@@ -74,7 +74,7 @@ export function LiveTelemetryScreen({ route }: Props) {
     };
     socket.onerror = () => {
       setStatus('error');
-      setError('WebSocket error. The backend may be unreachable.');
+      setError('The live link dropped. Check your connection.');
     };
     socket.onclose = () => {
       setStatus('closed');
@@ -109,7 +109,7 @@ export function LiveTelemetryScreen({ route }: Props) {
       >
         <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
           <AppText variant="kicker" color="rgba(244,239,230,0.45)">
-            Live telemetry · WSS
+            Live monitor
           </AppText>
           <View
             style={{
@@ -136,7 +136,7 @@ export function LiveTelemetryScreen({ route }: Props) {
         </View>
 
         <View style={{ flexDirection: 'row', marginTop: spacing.lg, paddingTop: spacing.md, borderTopWidth: 1, borderTopColor: colors.panelLine }}>
-          <TinyStat label="Publishers" value={publishers} />
+          <TinyStat label="Connected" value={publishers} />
           <TinyStat label="Subscribers" value={subscribers} />
           <TinyStat label="Frames" value={frames} />
         </View>
@@ -158,23 +158,23 @@ export function LiveTelemetryScreen({ route }: Props) {
         ) : null}
       </View>
 
-      <SectionHeader kicker="Channel 1" title="Lead-I ECG" subtitle="Live relayed frames" />
+      <SectionHeader kicker="Signal 1" title="Heart signal" subtitle="Live from the patient app" />
       <Card>
         <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 4 }}>
           <View style={{ width: 16, height: 2, borderRadius: 1, backgroundColor: colors.success, marginRight: 6 }} />
           <AppText variant="micro" color={colors.muted}>
-            ECG · {ecg.length ? ecg.length + ' samples' : 'awaiting publisher'}
+            Heart · {ecg.length ? 'live' : 'waiting for the patient'}
           </AppText>
         </View>
         <WaveformChart x={x} y={ecg} height={160} color={colors.success} />
       </Card>
 
-      <SectionHeader kicker="Channel 2" title="PPG" subtitle="Optical pulse waveform" />
+      <SectionHeader kicker="Signal 2" title="Pulse wave" subtitle="Live from the patient app" />
       <Card>
         <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 4 }}>
           <View style={{ width: 16, height: 2, borderRadius: 1, backgroundColor: colors.accent, marginRight: 6 }} />
           <AppText variant="micro" color={colors.muted}>
-            PPG · {ppg.length ? ppg.length + ' samples' : 'awaiting publisher'}
+            Pulse · {ppg.length ? 'live' : 'waiting for the patient'}
           </AppText>
         </View>
         <WaveformChart x={ppg.map((_, index) => index)} y={ppg} height={160} color={colors.accent} />
@@ -182,8 +182,8 @@ export function LiveTelemetryScreen({ route }: Props) {
 
       <Card tone="flat">
         <AppText variant="small" color={colors.muted} style={{ lineHeight: 19 }}>
-          The patient app publishes display-rate batches over WSS. Frames are relayed, not stored here. Start the
-          publisher from the patient wearable screen once BLE capture is enabled.
+          The patient app sends short batches of the live signal for display. They are shown here and not stored.
+          Ask the patient to start live view from the Wearable tab.
         </AppText>
       </Card>
     </Screen>

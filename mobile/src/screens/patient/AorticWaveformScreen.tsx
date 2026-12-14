@@ -27,7 +27,7 @@ export function AorticWaveformScreen(_props: Props) {
 
   return (
     <Screen refreshing={query.isFetching} onRefresh={() => query.refetch()}>
-      {query.isPending ? <LoadingBlock label="Solving the Windkessel model" /> : null}
+      {query.isPending ? <LoadingBlock label="Calculating your pressure curve" /> : null}
       {query.isError ? <ErrorBlock message={(query.error as Error).message} onRetry={() => query.refetch()} /> : null}
       {query.data && series ? (
         <>
@@ -61,17 +61,16 @@ export function AorticWaveformScreen(_props: Props) {
             <View style={{ flexDirection: 'row', alignItems: 'flex-start', marginTop: spacing.md }}>
               <View style={{ width: 4, height: 4, borderRadius: 2, backgroundColor: colors.primary, marginTop: 6, marginRight: 8 }} />
               <AppText variant="micro" color="rgba(244,239,230,0.45)" style={{ flex: 1, lineHeight: 15 }}>
-                Deterministic 0D two-element Windkessel output, downsampled for display. A model curve, not a catheter
-                measurement.
+                A model estimate of the pressure wave your heart creates. It is a curve from your readings, not a
+                catheter measurement.
               </AppText>
             </View>
           </View>
 
-          <SectionHeader kicker="Provenance" title="Chart metadata" />
+          <SectionHeader kicker="About" title="What this chart shows" />
           <Card>
-            <KeyValue label="Term" value={query.data.term} />
-            <KeyValue label="Hypothetical" value={query.data.hypothetical ? 'Yes' : 'No'} />
-            <KeyValue label="Samples plotted" value={String(series.y ? series.y.length : 0)} />
+            <KeyValue label="Measure" value={query.data.term} />
+            <KeyValue label="Points shown" value={String(series.y ? series.y.length : 0)} />
           </Card>
         </>
       ) : null}

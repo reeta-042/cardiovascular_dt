@@ -1,12 +1,12 @@
-# CardioTwin (CardioSynx) — React Native Mobile App Architecture & Screen Specification
+# CardioSynX — React Native Mobile App Architecture & Screen Specification
 
-This document defines the complete architecture, navigation structure, screen specifications, BLE hardware integration, binary packet protocol, WebSocket streaming, and backend API contracts for the **CardioTwin React Native mobile application**, serving both **Patients** and **Clinicians / Doctors (Staff)**.
+This document defines the complete architecture, navigation structure, screen specifications, BLE hardware integration, binary packet protocol, WebSocket streaming, and backend API contracts for the **CardioSynX React Native mobile application**, serving both **Patients** and **Clinicians / Doctors (Staff)**.
 
 ---
 
 ## 1. System Ecosystem Overview
 
-CardioTwin operates as a 3-layer connected platform:
+CardioSynX operates as a 3-layer connected platform:
 
 ```text
 ┌─────────────────────────────────────────────────────────────────────────┐
@@ -21,9 +21,9 @@ CardioTwin operates as a 3-layer connected platform:
 │ 2. REACT NATIVE MOBILE APP (Patient & Doctor Dual-Role Client)          │
 │  • Patient Mode: BLE gateway, CTB1 packet framing, offline queue/sync,  │
 │    live WebSocket publisher, Digital Twin dashboard, EHR upload,        │
-│    What-If simulator, consent/privacy controls                          │
+│    consent/privacy controls                                             │
 │  • Doctor/Staff Mode: Hospital triage board, live WebSocket subscriber, │
-│    Tier 2 hemodynamics, Tier 3 Cardiologist Dossier, What-If promotion, │
+│    Tier 2 hemodynamics, Tier 3 Cardiologist Dossier, simulation review,  │
 │    QR hospital link-code & device management                            │
 └───────────────────────────────────┬─────────────────────────────────────┘
                                     │ HTTPS (REST) + WSS (WebSocket)
@@ -46,7 +46,7 @@ The backend enforces role-based access control (`app/security/rbac.py`) using JW
 
 | Role | Account Type | App Experience | Key Capabilities |
 | :--- | :--- | :--- | :--- |
-| **`patient`** | `"patient"` | **Patient Mode** | Link to hospital via QR/code, pair/connect BLE wearable, upload ECG/PPG & EHR records, view Tier 1 summary & trends, run What-Ifs, view doctor-promoted scenarios, manage consent & grants |
+| **`patient`** | `"patient"` | **Patient Mode** | Link to hospital via QR/code, pair/connect BLE wearable, upload ECG/PPG & EHR records, view Tier 1 summary & trends, manage consent & grants |
 | **`clinician`** | `"staff"` | **Doctor Mode** | View hospital triage board, inspect all assigned/hospital patients, watch live WebSocket ECG/PPG streams, view Tier 2 hemodynamics & Tier 3 Cardiologist Dossier, run & promote What-Ifs, register/pair devices, create link codes |
 | **`hospital_admin`** | `"staff"` | **Doctor Mode + Admin** | All clinician capabilities + hospital settings, invite/manage staff members (`receptionist`, `researcher`, `clinician`, `hospital_admin`) |
 | **`receptionist`** | `"staff"` | **Staff Mode (Limited)** | Create/update patient records, generate hospital link codes, view triage |
@@ -94,7 +94,7 @@ src/
 │   └── DoctorTabs.tsx
 ├── screens/
 │   ├── auth/                  # Login, Register, ForgotPassword, HospitalLinkCode
-│   ├── patient/               # HomeTwin, WearableLive, TrendsCharts, EhrIntake, WhatIf, Settings
+│   ├── patient/               # HomeTwin, WearableLive, TrendsCharts, EhrIntake, Settings
 │   └── doctor/                # TriageBoard, PatientList, PatientDetail, LiveMonitor, Dossier, Admin
 ├── components/
 │   ├── BpCategoryBadge.tsx    # ACC/AHA color-coded risk pill
@@ -118,14 +118,12 @@ RootNavigator
 │   └── PasswordResetScreen
 │
 ├── [Patient & Not Yet Linked to Hospital] OnboardingStack
-│   ├── LinkHospitalScreen (QR Scanner for cardiotwin://link?... or manual CT-XXXXXX entry)
+│   ├── LinkHospitalScreen (QR Scanner for cardiosynx://link?... or manual CT-XXXXXX entry)
 │   └── InitialConsentScreen (Consent status + Raw waveform retention policy)
 │
 ├── [account_type === "patient"] PatientTabs
 │   ├── Tab 1: HomeStack
-│   │   ├── PatientHomeScreen (Latest BP/HR, Tier 1 summary, Red Flags, DASH/Activity cards)
-│   │   ├── PromotedScenariosScreen (Scenarios shared by clinician)
-│   │   └── ScenarioDetailScreen (Baseline vs Scenario comparison + chart)
+│   │   └── PatientHomeScreen (Latest BP/HR, Tier 1 summary, Red Flags, DASH/Activity cards)
 │   ├── Tab 2: WearableStack
 │   │   ├── WearableDashboardScreen (BLE status, live ECG/PPG, 30s capture, offline queue)
 │   │   ├── BleScannerScreen (Discover & connect ESP32)
@@ -137,8 +135,6 @@ RootNavigator
 │   │   ├── EhrRecordsListScreen (Past records + validation status)
 │   │   ├── EhrUploadDocumentScreen (Camera/PDF upload for server OCR)
 │   │   └── EhrManualEntryScreen (Structured vitals & lab form)
-│   ├── Tab 5: AssistantStack
-│   │   ├── WhatIfAssistantScreen (Chat + SBP/DBP/HR/SV sliders + Baseline vs Scenario chart)
 │   └── Header Action: ProfileSettingsScreen
 │       ├── Account & Sessions (/users/me, /auth/sessions)
 │       ├── Consent & Retention (/patients/{id}/consent)
@@ -151,7 +147,7 @@ RootNavigator
     │   ├── PatientClinicalDetailScreen (Overview, Tier 2 R/C/SV/HR, Live Monitor, Actions)
     │   ├── LiveTelemetryViewerScreen (WS subscriber real-time ECG/PPG stream)
     │   ├── CardiologistDossierScreen (Tier 3 consult package: Diurnal dipping, PTT, eGFR, ASCVD)
-    │   ├── ClinicianWhatIfScreen (Run simulations + Promote to Patient / Cardiologist)
+    │   ├── ClinicianWhatIfScreen (Run simulations + Promote to Cardiologist Dossier)
     │   └── PatientAuditScreen (Audit trail)
     ├── Tab 2: PatientsStack
     │   ├── HospitalPatientsScreen (Search/browse all hospital patients)
@@ -181,7 +177,7 @@ RootNavigator
    - `POST /auth/password/reset/request` (`{ email }`) -> `POST /auth/password/reset/confirm` (`{ token, new_password }`).
 4. **Hospital Link Code Screen (Patient Onboarding)**
    - **Deep Link Support**: Backend generates QR payloads in exact format:
-     `cardiotwin://link?code=CT-XXXXXX&hospital_id=<uuid>`
+     `cardiosynx://link?code=CT-XXXXXX&hospital_id=<uuid>`
    - **UI**: Camera QR scanner + manual uppercase code input (`CT-XXXXXX`).
    - **Action**: `POST /users/me/link-hospital` with `{ "code": "CT-XXXXXX" }`.
    - **Response**: Returns `{ status: "linked", patient_id, hospital_id, assigned_doctor_id, message }`. Store `patient_id` as the active patient context.
@@ -193,7 +189,7 @@ RootNavigator
 #### Screen P1: Patient Home (Digital Twin Dashboard)
 - **API Calls**:
   - `GET /patients/{patient_id}/analysis` (latest `report`, `twin_state`, `prognosis`, `event_count`)
-  - `GET /patients/{patient_id}/reports` (includes `promoted_scenarios` shared by clinician)
+  - `GET /patients/{patient_id}/reports` (latest report for the patient)
 - **UI Elements**:
   - **Emergency Alert Banner** (only if `report.patient_summary.has_emergency_alert === true`): Red banner displaying `report.patient_summary.red_flags[]`.
   - **BP & HR Hero Card**:
@@ -204,7 +200,6 @@ RootNavigator
   - **Empty State (New Patient)**: If `404 report_not_found`, show onboarding checklist: *(1) Add initial EHR/Cuff BP -> (2) Connect wearable & record 30s window -> (3) View your Digital Twin*.
   - **Plain-Language Summary Card**: `report.patient_summary.status_text` (8th-grade reading level).
   - **Daily Action Cards**: Tabbed/collapsible sections for `guidance.diet` (DASH & sodium targets), `guidance.activity`, and `guidance.monitoring`.
-  - **Shared Clinician Scenarios Card**: Badge showing count of `promoted_scenarios` (`for_patient=true`) with clinician notes.
 
 #### Screen P2: Wearable BLE & Live Telemetry
 - **API Calls**:
@@ -229,7 +224,7 @@ RootNavigator
   - **Summary Strip**: Period `sbp_mean`, `dbp_mean`, `map_mean`, `hr_mean`, `total_observations`.
   - **SBP / DBP Range Chart**: Plots `sbp_mean` with shaded `sbp_min`–`sbp_max` band and `dbp_mean` with `dbp_min`–`dbp_max` band.
   - **Heart Rate Trend Chart**: Plots `hr_mean` (`hr_min`–`hr_max`).
-  - **Simulated Aortic Pressure Curve P(t)**: Plots `series[0].x` (seconds) vs `series[0].y` (mmHg) from `/charts/baseline`.
+  - **Model-estimated Aortic Pressure Curve P(t)**: Plots `series[0].x` (seconds) vs `series[0].y` (mmHg) from `/charts/baseline`.
 
 #### Screen P4: EHR & Lab Records
 - **API Calls**:
@@ -244,17 +239,8 @@ RootNavigator
     - Optional anthropometrics & labs: `height_cm`, `weight_kg`, `creatinine`, `total_chol`, `hdl`, `ldl`, `triglycerides`, `glucose`, `hba1c`, `sodium`, `potassium`, `crp`, `spo2`, plus `context` (`smoker`, `diabetes`).
     - On submit: calls `POST /ehr/records` -> calls `POST /ehr/priors` to seed/update the twin prior.
 
-#### Screen P5: What-If Simulator & Assistant
-- **API Calls**:
-  - `POST /assistant/messages` (`{ patient_id, text, include_explanation: true }`)
-  - `POST /patients/{patient_id}/what-if` (`{ changes: [{ parameter, mode: "set"|"change", value }] }`)
-  - `GET /patients/{patient_id}/charts/{scenario_id}`
-  - `DELETE /patients/{patient_id}/what-if/{scenario_id}`
-- **UI Elements**:
-  - **Persistent Disclaimer Banner**: *"Hypothetical simulation only — not a treatment recommendation."*
-  - **Interactive Sliders / Presets**: `sbp` (60–260), `dbp` (30–180), `heart_rate` (45–140), `stroke_volume_ml` (30–150).
-  - **Natural Language Input**: e.g., *"What if my blood pressure were 120/80?"* or *"Show my current summary"*. If the user asks about medications, diet, exercise, or diagnosis, display the backend's safe `unsupported` response cleanly.
-  - **Baseline vs. Scenario Comparison**: Side-by-side SBP/DBP/MAP/PP/R/C deltas + overlaid $P(t)$ waveform chart from `/charts/{scenario_id}`.
+#### Screen P5: Patient Simulation Surfaces
+- The patient app intentionally has no what-if simulator, no scenario feed, and no promoted-scenario detail screen. Simulations remain in the clinician workspace and are never shown to patients.
 
 #### Screen P6: Profile, Consent & Privacy
 - **API Calls**:
@@ -327,14 +313,14 @@ RootNavigator
   - `POST /patients/{patient_id}/what-if/{scenario_id}/promote`
     - Payload: `{ share_with_patient: bool, share_with_cardiologist: bool, clinician_notes: string }`
 - **UI Elements**:
-  - Same inverse-Windkessel simulator as Patient Mode, plus a **"Promote Scenario"** modal to add clinical notes and toggle visibility for the patient's mobile feed and/or the Tier 3 Cardiologist Dossier.
+  - Same inverse-Windkessel simulator used by the clinician workspace, plus a **"Promote Scenario"** modal to add clinical notes and share the result only with the Tier 3 Cardiologist Dossier. Patient visibility is not offered.
 
 #### Screen D6: Clinic Operations & Admin Screens
 - **Patient Directory & Onboarding**:
   - `GET /hospitals/{hospital_id}/patients`, `POST /hospitals/{hospital_id}/patients`.
 - **Patient Link Codes (QR Generator)**:
   - `GET /hospitals/{hospital_id}/link-codes`
-  - `POST /hospitals/{hospital_id}/link-codes` (`{ doctor_id, max_uses, ttl_days }`) -> displays `code` (`CT-XXXXXX`) and renders `qr_payload` (`cardiotwin://link?code=...&hospital_id=...`) as a scannable QR code on the doctor's phone for the patient to scan.
+  - `POST /hospitals/{hospital_id}/link-codes` (`{ doctor_id, max_uses, ttl_days }`) -> displays `code` (`CT-XXXXXX`) and renders `qr_payload` (`cardiosynx://link?code=...&hospital_id=...`) as a scannable QR code on the doctor's phone for the patient to scan.
   - `DELETE /hospitals/{hospital_id}/link-codes/{code_id}` (revoke).
 - **Wearable Device Administration**:
   - `GET /hospitals/{hospital_id}/devices`
@@ -452,7 +438,7 @@ The mobile `api/client.ts` should map `error.stage` + `error.code` to specific U
 
 ### Mandatory Clinical UI Rules (MoBayes Contract)
 1. **Validation Transparency**: Always display whether a number is clinically validated (`validated: true` for `HR`, `SBP`, `DBP`, `MAP`, `PP`, deterministic definitions) vs. an unvalidated research estimate (`validated: false` for Windkessel `R`, `C`, `SV`, and published risk equations like `egfr`, `ascvd_10yr_risk_pct`).
-2. **Hypothetical Isolation**: What-If screens and promoted scenario cards must always render the `hypothetical: true` banner (*"Hypothetical scenario — not a clinical measurement or treatment recommendation"*).
+2. **Hypothetical Isolation**: Clinician simulation surfaces must always render the `hypothetical: true` banner (*"Hypothetical scenario — not a clinical measurement or treatment recommendation"*). Patient screens must not display simulation output.
 3. **Never Fabricate Missing Data**: If `clinical.available === false` or `prognosis.status === "not_ready"`, show the server's explicit `note`/`reason` instead of hiding or interpolating values.
 
 ---
@@ -474,4 +460,4 @@ The mobile `api/client.ts` should map `error.stage` + `error.code` to specific U
 ### Mobile App Env Config
 - `EXPO_PUBLIC_API_BASE_URL=https://<your-render-service>.onrender.com`
 - `EXPO_PUBLIC_WS_BASE_URL=wss://<your-render-service>.onrender.com`
-- Deep link scheme registered in `app.json` / `Info.plist` / `AndroidManifest.xml`: `cardiotwin://` (handles `cardiotwin://link?code=...&hospital_id=...`).
+- Deep link scheme registered in `app.json` / `Info.plist` / `AndroidManifest.xml`: `cardiosynx://` (handles `cardiosynx://link?code=...&hospital_id=...`).

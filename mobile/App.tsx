@@ -19,6 +19,7 @@ import { navTheme, colors } from './src/theme';
 import { Ambient } from './src/components/Ambient';
 import { AppText } from './src/components/ui';
 import { BrandMark } from './src/components/BrandMark';
+import { bleController } from './src/ble/bleController';
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -35,6 +36,7 @@ const queryClient = new QueryClient({
 
 export default function App() {
   const bootstrap = useAuthStore((s) => s.bootstrap);
+  const authStatus = useAuthStore((s) => s.status);
   const setPendingCode = useDeepLinkStore((s) => s.setPendingCode);
   const [fontsLoaded, fontError] = useFonts({
     InstrumentSerif_400Regular,
@@ -49,6 +51,14 @@ export default function App() {
   useEffect(() => {
     void bootstrap();
   }, [bootstrap]);
+
+  useEffect(() => {
+    bleController.init();
+  }, []);
+
+  useEffect(() => {
+    if (authStatus === 'signedOut') void bleController.disconnect();
+  }, [authStatus]);
 
   useEffect(() => {
     let mounted = true;

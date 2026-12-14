@@ -15,9 +15,9 @@ type Props = NativeStackScreenProps<ProfileStackParamList, 'Profile'>;
 
 const retentionOptions = [
   { value: 'derived_only', label: 'Derived only' },
-  { value: 'raw_30d', label: 'Raw 30d' },
-  { value: 'raw_90d', label: 'Raw 90d' },
-  { value: 'raw_1y', label: 'Raw 1y' },
+  { value: 'raw_30d', label: 'Original 30d' },
+  { value: 'raw_90d', label: 'Original 90d' },
+  { value: 'raw_1y', label: 'Original 1y' },
 ];
 
 export function ProfileScreen(_props: Props) {
@@ -87,7 +87,7 @@ export function ProfileScreen(_props: Props) {
     mutationFn: () => exportPatient(patientId as string),
     onSuccess: (data) => {
       const size = JSON.stringify(data).length;
-      Alert.alert('Export ready', 'cardiotwin-export-v1 contains ' + String((data.records as unknown[])?.length || 0) + ' records and ' + String((data.observations as unknown[])?.length || 0) + ' observations (' + Math.round(size / 1024) + ' KB).');
+      Alert.alert('Export ready', 'Your export contains ' + String((data.records as unknown[])?.length || 0) + ' records and ' + String((data.observations as unknown[])?.length || 0) + ' observations (' + Math.round(size / 1024) + ' KB).');
     },
     onError: (err) => Alert.alert('Export failed', err instanceof ApiError ? err.message : 'Try again.'),
   });
@@ -132,7 +132,7 @@ export function ProfileScreen(_props: Props) {
               }}
               numberOfLines={1}
             >
-              {user?.full_name || 'CardioTwin user'}
+              {user?.full_name || 'CardioSynX user'}
             </AppText>
             <AppText variant="micro" color="rgba(244,239,230,0.5)" style={{ marginTop: 3 }}>
               {user?.email}
@@ -169,7 +169,7 @@ export function ProfileScreen(_props: Props) {
           <SectionHeader kicker="Privacy" title="Consent & retention" subtitle={'Current status: ' + titleCase(consent.status)} />
           <Card>
             <AppText variant="kicker" color={colors.muted} style={{ marginBottom: 10 }}>
-              Raw waveform retention
+              Original recordings
             </AppText>
             <View style={{ flexDirection: 'row', flexWrap: 'wrap' }}>
               {retentionOptions.map((option) => (
@@ -241,9 +241,9 @@ export function ProfileScreen(_props: Props) {
 
           <SectionHeader kicker="Portability" title="Your data" />
           <Card>
-            <Button label="Export my health data (JSON)" variant="secondary" onPress={() => exportMutation.mutate()} loading={exportMutation.isPending} />
+            <Button label="Export my health data" variant="secondary" onPress={() => exportMutation.mutate()} loading={exportMutation.isPending} />
             <AppText variant="micro" color={colors.muted} style={{ marginTop: spacing.sm, lineHeight: 15 }}>
-              Exports the cardiotwin-export-v1 bundle: demographics, records, observations, twin state and report.
+              Exports your profile, records, readings, twin summary and report as one file.
             </AppText>
           </Card>
         </>
@@ -264,7 +264,7 @@ export function ProfileScreen(_props: Props) {
             }}
           >
             <View style={{ flex: 1, paddingRight: spacing.sm }}>
-              <AppText variant="bodyStrong">{session.device_metadata?.device_name ? String(session.device_metadata.device_name) : 'CardioTwin device'}</AppText>
+              <AppText variant="bodyStrong">{session.device_metadata?.device_name ? String(session.device_metadata.device_name) : 'CardioSynX device'}</AppText>
               <AppText variant="micro" color={colors.muted} style={{ marginTop: 2 }}>
                 Issued {formatDateTime(session.issued_at)} · {session.active ? 'active' : 'inactive'}
               </AppText>
@@ -292,7 +292,7 @@ export function ProfileScreen(_props: Props) {
 
       <Button label="Sign out" variant="secondary" onPress={confirmSignOut} style={{ marginTop: spacing.lg }} />
       <AppText variant="micro" color={colors.mutedLight} style={{ textAlign: 'center', marginTop: spacing.md }}>
-        CardioTwin mobile · Expo preview build. Clinical decision support only.
+        CardioSynX mobile · Clinical decision support only.
       </AppText>
     </Screen>
   );

@@ -31,7 +31,7 @@ export function LoginScreen({ navigation }: Props) {
           setError(err.message);
         }
       } else {
-        setError('Could not reach the CardioTwin server. Check your connection and API URL.');
+        setError('Could not reach the CardioSynX server. Check your connection and server address.');
       }
     },
   });
@@ -55,7 +55,7 @@ export function LoginScreen({ navigation }: Props) {
         <View>
           <View style={{ flexDirection: 'row', justifyContent: 'center', alignItems: 'center' }}>
             <AppText variant="small" color={colors.muted}>
-              New to CardioTwin?{' '}
+              New to CardioSynX?{' '}
             </AppText>
             <Pressable onPress={() => navigation.navigate('Register')} hitSlop={8}>
               <AppText variant="bodyStrong" color={colors.ink} style={{ textDecorationLine: 'underline' }}>

@@ -21,10 +21,10 @@ export function DossierScreen({ route }: Props) {
 
   return (
     <Screen refreshing={query.isFetching} onRefresh={() => query.refetch()}>
-      {query.isPending ? <LoadingBlock label="Assembling Tier 3 dossier..." /> : null}
+      {query.isPending ? <LoadingBlock label="Assembling cardiology summary..." /> : null}
       {query.isError && !notFound ? <ErrorBlock message={(query.error as Error).message} onRetry={() => query.refetch()} /> : null}
       {notFound ? (
-        <EmptyState title="Twin state missing" message="Run a prediction for this patient before generating the cardiologist dossier." />
+        <EmptyState title="No report yet" message="Run a prediction for this patient before generating the cardiologist dossier." />
       ) : null}
 
       {dossier ? (
@@ -42,7 +42,7 @@ export function DossierScreen({ route }: Props) {
             <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start' }}>
               <View style={{ flex: 1, paddingRight: spacing.sm }}>
                 <AppText variant="kicker" color="rgba(244,239,230,0.42)" style={{ marginBottom: 8 }}>
-                  Tier 3 · Cardiology
+                  Cardiology summary
                 </AppText>
                 <AppText
                   style={{
@@ -81,7 +81,7 @@ export function DossierScreen({ route }: Props) {
             </AppText>
           </View>
 
-          <SectionHeader kicker="Tier 2" title="Hemodynamics" subtitle="Exact solver output" />
+          <SectionHeader kicker="Circulation" title="Circulation values" subtitle="Model-estimated values" />
           <Card>
             <View style={{ flexDirection: 'row', flexWrap: 'wrap' }}>
               <DossierStat label="SBP" value={dossier.hemodynamics?.pressures?.SBP} unit="mmHg" />
@@ -176,7 +176,7 @@ export function DossierScreen({ route }: Props) {
               style={{ lineHeight: 19 }}
             />
             <AppText variant="tiny" color={colors.muted} style={{ marginTop: 6 }}>
-              Source: {titleCase(String(dossier.specialist_consult_narrative?.source || 'deterministic_rules'))}
+              Source: {String(dossier.specialist_consult_narrative?.source || 'deterministic_rules').includes('deterministic') ? 'Guideline rules' : titleCase(String(dossier.specialist_consult_narrative?.source))}
             </AppText>
           </Card>
         </>

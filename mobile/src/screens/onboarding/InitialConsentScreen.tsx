@@ -13,10 +13,10 @@ import type { OnboardingStackParamList } from '../../navigation/types';
 type Props = NativeStackScreenProps<OnboardingStackParamList, 'InitialConsent'>;
 
 const policies = [
-  { value: 'derived_only', title: 'Derived data only', detail: 'Keep the digital twin outputs. Raw ECG/PPG is discarded after processing.' },
-  { value: 'raw_30d', title: 'Raw waveforms · 30 days', detail: 'Keep raw 30-second windows for 30 days, then discard.' },
-  { value: 'raw_90d', title: 'Raw waveforms · 90 days', detail: 'Keep raw 30-second windows for 90 days, then discard.' },
-  { value: 'raw_1y', title: 'Raw waveforms · 1 year', detail: 'Keep raw 30-second windows for one year for clinical review.' },
+  { value: 'derived_only', title: 'Twin results only', detail: 'Keep your twin results. The original 30-second recording is deleted after processing.' },
+  { value: 'raw_30d', title: 'Original recording · 30 days', detail: 'Keep the 30-second heart and pulse recording for 30 days, then delete it.' },
+  { value: 'raw_90d', title: 'Original recording · 90 days', detail: 'Keep the 30-second heart and pulse recording for 90 days, then delete it.' },
+  { value: 'raw_1y', title: 'Original recording · 1 year', detail: 'Keep the 30-second heart and pulse recording for one year for clinical review.' },
 ];
 
 export function InitialConsentScreen({ navigation }: Props) {
@@ -59,14 +59,14 @@ export function InitialConsentScreen({ navigation }: Props) {
           </AppText>
         </AppText>
         <AppText variant="body" color={colors.muted} style={{ marginTop: 12, lineHeight: 22, maxWidth: 330 }}>
-          CardioTwin turns ECG and PPG into your cardiovascular twin. Choose how long raw waveforms are kept. You can
+          CardioSynX turns a heart-signal and pulse recording into your cardiovascular twin. Choose how long the original recording is kept. You can
           change this later in Profile.
         </AppText>
       </View>
 
       <View style={{ flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', marginBottom: spacing.sm }}>
         <AppText variant="kicker" color={colors.muted}>
-          Raw waveform retention
+          Recording retention
         </AppText>
         <AppText variant="micro" color={colors.mutedLight}>
           Required

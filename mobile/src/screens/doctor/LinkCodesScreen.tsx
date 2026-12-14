@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Alert, Share, View } from 'react-native';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
+import QRCode from 'react-native-qrcode-svg';
 import { createLinkCode, listLinkCodes, revokeLinkCode } from '../../api/hospitals';
 import { ApiError } from '../../api/client';
 import { useAuthStore } from '../../store/authStore';
@@ -50,8 +51,8 @@ export function LinkCodesScreen(_props: Props) {
 
   const shareCode = async (code: string, payload: string) => {
     await Share.share({
-      message: 'Link your CardioTwin hospital: ' + code + '\nOr open: ' + payload,
-      title: 'CardioTwin hospital link',
+      message: 'Link your CardioSynX hospital: ' + code + '\nOr open: ' + payload,
+      title: 'CardioSynX hospital link',
     });
   };
 
@@ -82,6 +83,16 @@ export function LinkCodesScreen(_props: Props) {
           <AppText variant="hero" color={colors.primaryDark} style={{ marginVertical: spacing.sm }}>
             {created.code}
           </AppText>
+          {created.qr_payload ? (
+            <View style={{ alignItems: 'center', marginBottom: spacing.md }}>
+              <View style={{ backgroundColor: colors.white, padding: 14, borderRadius: 18 }}>
+                <QRCode value={String(created.qr_payload)} size={176} color={colors.ink} backgroundColor={colors.white} quietZone={4} />
+              </View>
+              <AppText variant="micro" color={colors.muted} style={{ marginTop: 8 }}>
+                Scan with the patient app during onboarding
+              </AppText>
+            </View>
+          ) : null}
           <AppText variant="tiny" color={colors.muted}>
             Expires {formatDate(created.expires_at)} | max uses {created.max_uses}
           </AppText>
@@ -96,7 +107,7 @@ export function LinkCodesScreen(_props: Props) {
             />
           </View>
           <AppText variant="tiny" color={colors.muted} style={{ marginTop: spacing.sm }}>
-            QR payload: {created.qr_payload}
+            {created.qr_payload}
           </AppText>
         </Card>
       ) : null}

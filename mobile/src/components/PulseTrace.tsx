@@ -37,7 +37,7 @@ export function PulseTrace({
 }) {
   const [width, setWidth] = useState(0);
   return (
-    <View onLayout={(e) => setWidth(e.nativeEvent.layout.width)} style={{ height }}>
+    <View onLayout={(e) => setWidth(e.nativeEvent.layout.width)} style={{ height, width: '100%' }}>
       {width > 0 ? (
         <Svg width={width} height={height}>
           <Defs>

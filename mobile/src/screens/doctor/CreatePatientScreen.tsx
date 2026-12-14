@@ -39,7 +39,7 @@ export function CreatePatientScreen({ navigation }: Props) {
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['hospital-patients', activeHospitalId] });
       void queryClient.invalidateQueries({ queryKey: ['triage', activeHospitalId] });
-      Alert.alert('Patient created', 'The patient record is ready. Add an EHR prior before running predictions.', [
+      Alert.alert('Patient created', 'The patient record is ready. Add a starting clinic record before running predictions.', [
         { text: 'OK', onPress: () => navigation.goBack() },
       ]);
     },
@@ -76,7 +76,7 @@ export function CreatePatientScreen({ navigation }: Props) {
             <Chip key={value} label={value} selected={retention === value} onPress={() => setRetention(value)} />
           ))}
         </View>
-        <TextField label="Assign doctor UUID (optional)" value={doctorId} onChangeText={setDoctorId} placeholder="doctor user id" />
+        <TextField label="Assign doctor (optional)" value={doctorId} onChangeText={setDoctorId} placeholder="doctor user id" />
         {error ? (
           <AppText variant="small" color={colors.danger} style={{ marginBottom: spacing.sm }}>
             {error}

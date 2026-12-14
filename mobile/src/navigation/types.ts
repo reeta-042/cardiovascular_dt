@@ -13,8 +13,6 @@ export type OnboardingStackParamList = {
 
 export type PatientHomeStackParamList = {
   PatientHome: undefined;
-  PromotedScenarios: undefined;
-  ScenarioDetail: { scenarioId: string; title?: string };
 };
 
 export type WearableStackParamList = {
@@ -34,10 +32,6 @@ export type EhrStackParamList = {
   EhrManualEntry: { patientId?: string; patientName?: string } | undefined;
 };
 
-export type AssistantStackParamList = {
-  WhatIf: undefined;
-};
-
 export type ProfileStackParamList = {
   Profile: undefined;
   Consent: undefined;
@@ -50,7 +44,6 @@ export type PatientTabsParamList = {
   WearableTab: NavigatorScreenParams<WearableStackParamList>;
   TrendsTab: NavigatorScreenParams<TrendsStackParamList>;
   EhrTab: NavigatorScreenParams<EhrStackParamList>;
-  AssistantTab: NavigatorScreenParams<AssistantStackParamList>;
 };
 
 export type PatientRootParamList = {

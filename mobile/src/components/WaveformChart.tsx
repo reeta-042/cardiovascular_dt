@@ -61,7 +61,7 @@ export function WaveformChart({
       accessibilityRole="image"
       accessibilityLabel={description}
       onLayout={(event) => setWidth(event.nativeEvent.layout.width)}
-      style={{ height }}
+      style={{ height, width: '100%' }}
     >
       {width > 0 ? (
         <Svg width={width} height={height}>
@@ -85,7 +85,7 @@ export function WaveformChart({
 
 function EmptyWaveform({ height }: { height: number }) {
   return (
-    <View style={{ height, alignItems: 'center', justifyContent: 'center' }}>
+    <View style={{ height, width: '100%', alignItems: 'center', justifyContent: 'center' }}>
       <AppText variant="small" color={colors.muted}>
         No waveform available.
       </AppText>

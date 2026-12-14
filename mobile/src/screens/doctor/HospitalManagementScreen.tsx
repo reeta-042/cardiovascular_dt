@@ -128,9 +128,9 @@ export function HospitalManagementScreen(_props: Props) {
         {settingsQuery.isPending ? <LoadingBlock /> : null}
         <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: 6 }}>
           <View style={{ flex: 1, paddingRight: spacing.md }}>
-            <AppText variant="body">Raw waveform retention</AppText>
+            <AppText variant="body">Original recording retention</AppText>
             <AppText variant="tiny" color={colors.muted}>
-              Allow storing raw ECG/PPG windows under patient consent.
+              Allow storing original heart and pulse recordings with patient consent.
             </AppText>
           </View>
           <Switch value={rawRetention} onValueChange={setRawRetentionOverride} disabled={!isAdmin} trackColor={{ true: colors.primary }} />
@@ -140,7 +140,7 @@ export function HospitalManagementScreen(_props: Props) {
           <View style={{ flex: 1, paddingRight: spacing.md }}>
             <AppText variant="body">Consent required</AppText>
             <AppText variant="tiny" color={colors.muted}>
-              Require explicit consent before processing patient waveforms.
+              Require explicit consent before processing patient recordings.
             </AppText>
           </View>
           <Switch value={consentRequired} onValueChange={setConsentRequiredOverride} disabled={!isAdmin} trackColor={{ true: colors.primary }} />

@@ -5,7 +5,7 @@ export function BrandMark({ size = 56 }: { size?: number }) {
   return (
     <Image
       accessible
-      accessibilityLabel="CardioTwin app logo"
+      accessibilityLabel="CardioSynX app logo"
       source={require('../../assets/icon.png')}
       resizeMode="cover"
       style={{ width: size, height: size, borderRadius: size * 0.24 }}

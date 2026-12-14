@@ -45,7 +45,7 @@ export function PasswordResetScreen({ navigation }: Props) {
       accent={step === 'request' ? 'account.' : 'password.'}
       subtitle={
         step === 'request'
-          ? 'We will send a reset token to the email on your CardioTwin account.'
+          ? 'We will send a reset token to the email on your CardioSynX account.'
           : 'Enter the reset token and choose a new password.'
       }
       footer={

@@ -6,7 +6,7 @@ import { Platform } from 'react-native';
 const deviceMetadata = {
   platform: Platform.OS + '-expo',
   app_version: appVersion,
-  device_name: 'CardioTwin mobile',
+  device_name: 'CardioSynX mobile',
 };
 
 export function login(email: string, password: string): Promise<TokenResponse> {

@@ -16,8 +16,8 @@ export function EhrIntakeForPatientScreen({ navigation, route }: Props) {
           {patientName || patientId}
         </AppText>
         <AppText variant="small" color={colors.inkSoft} style={{ marginTop: spacing.md, lineHeight: 19 }}>
-          Upload a clinic document for OCR, or enter vitals and labs manually. Either path creates a record; seed it
-          as a prior to enable twin predictions.
+          Upload a clinic document or enter vitals and labs manually. Either path creates a record that gives the
+          twin a starting point.
         </AppText>
       </Card>
       <Button

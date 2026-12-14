@@ -22,8 +22,8 @@ function defaultWsBase(): string {
 export const API_BASE_URL = defaultApiBase();
 export const WS_BASE_URL = defaultWsBase();
 
-export const APP_NAME = 'CardioTwin';
-export const DEEP_LINK_PREFIX = 'cardiotwin://';
+export const APP_NAME = 'CardioSynX';
+export const DEEP_LINK_PREFIX = 'cardiosynx://';
 
 export const appVersion =
   (Constants.expoConfig && Constants.expoConfig.version) || '1.0.0';

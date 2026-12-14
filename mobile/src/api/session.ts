@@ -1,7 +1,7 @@
 import * as SecureStore from 'expo-secure-store';
 
-const ACCESS_KEY = 'cardiotwin.access_token';
-const REFRESH_KEY = 'cardiotwin.refresh_token';
+const ACCESS_KEY = 'cardiosynx.access_token';
+const REFRESH_KEY = 'cardiosynx.refresh_token';
 
 let accessToken: string | null = null;
 let refreshToken: string | null = null;

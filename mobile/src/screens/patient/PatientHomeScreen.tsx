@@ -50,7 +50,7 @@ function guidanceList(value: unknown): string[] {
   return [];
 }
 
-export function PatientHomeScreen({ navigation }: Props) {
+export function PatientHomeScreen(_props: Props) {
   const user = useAuthStore((s) => s.user);
   const patientId = useAuthStore((s) => s.patientId);
   const tabNavigation = useNavigation<any>();
@@ -79,7 +79,6 @@ export function PatientHomeScreen({ navigation }: Props) {
   const analysis = analysisQuery.data as AnalysisResponse | undefined;
   const report = analysis?.report || reportsQuery.data?.report || null;
   const prognosis = analysis?.prognosis;
-  const promoted = reportsQuery.data?.promoted_scenarios || [];
   const notFound = analysisQuery.error instanceof ApiError && analysisQuery.error.status === 404;
 
   const sbp = report ? fieldValue(report, 'pressure', 'SBP') : null;
@@ -170,9 +169,9 @@ export function PatientHomeScreen({ navigation }: Props) {
             />
           </View>
           <Card>
-            <ChecklistStep index={1} title="Add an initial EHR or cuff BP" detail="A baseline prior is required before sensor predictions can update your twin." done={false} />
+            <ChecklistStep index={1} title="Add an initial EHR or cuff BP" detail="A starting blood pressure reading is needed before new recordings can update your twin." done={false} />
             <Divider style={{ marginVertical: spacing.md }} />
-            <ChecklistStep index={2} title="Connect your wearable" detail="BLE capture arrives in the native build milestone. For now you can still use clinic readings." done={false} />
+            <ChecklistStep index={2} title="Connect your wearable" detail="Turn on the wearable and record a thirty-second reading from the Wearable tab." done={false} />
             <Divider style={{ marginVertical: spacing.md }} />
             <ChecklistStep index={3} title="View your twin" detail="Once a reading exists, your BP summary, trends and guidance appear here." done={false} />
           </Card>
@@ -221,10 +220,10 @@ export function PatientHomeScreen({ navigation }: Props) {
               onPress={() => tabNavigation.navigate('TrendsTab', { screen: 'VitalsTrends' })}
             />
             <ActionTile
-              icon="git-compare-outline"
-              label="What-if"
-              caption="Simulate a change"
-              onPress={() => tabNavigation.navigate('AssistantTab', { screen: 'WhatIf' })}
+              icon="add-circle-outline"
+              label="Add reading"
+              caption="Cuff or clinic"
+              onPress={() => tabNavigation.navigate('EhrTab', { screen: 'EhrManualEntry' })}
             />
           </View>
           <View style={{ flexDirection: 'row', gap: spacing.sm, marginBottom: spacing.md }}>
@@ -242,72 +241,12 @@ export function PatientHomeScreen({ navigation }: Props) {
             />
           </View>
 
-          <SectionHeader kicker="Everyday care" title="Daily guidance" subtitle="Deterministic, guideline-anchored lifestyle advice" />
+          <SectionHeader kicker="Everyday care" title="Daily guidance" subtitle="Everyday guidance based on clinical guidelines" />
           <GuidanceCard title="Diet & sodium" items={guidanceList(report.patient_summary?.guidance?.diet)} />
           <GuidanceCard title="Activity" items={guidanceList(report.patient_summary?.guidance?.activity)} />
           <GuidanceCard title="Monitoring" items={guidanceList(report.patient_summary?.guidance?.monitoring)} />
 
           {prognosis ? <PrognosisCard prognosis={prognosis} /> : null}
-
-          <SectionHeader
-            kicker="From your clinician"
-            title="Shared scenarios"
-            subtitle={promoted.length + ' promoted scenario' + (promoted.length === 1 ? '' : 's')}
-          />
-          <Card>
-            {promoted.length === 0 ? (
-              <AppText variant="small" color={colors.muted}>
-                No clinical scenarios have been shared with you yet.
-              </AppText>
-            ) : (
-              promoted.slice(0, 3).map((scenario, index) => (
-                <Pressable
-                  key={scenario.scenario_id}
-                  onPress={() =>
-                    navigation.navigate('ScenarioDetail', {
-                      scenarioId: scenario.scenario_id,
-                      title: 'Shared scenario',
-                    })
-                  }
-                  style={({ pressed }) => ({
-                    flexDirection: 'row',
-                    alignItems: 'center',
-                    paddingVertical: 13,
-                    borderTopWidth: index === 0 ? 0 : 1,
-                    borderTopColor: colors.line,
-                    opacity: pressed ? 0.6 : 1,
-                  })}
-                >
-                  <View
-                    style={{
-                      width: 30,
-                      height: 30,
-                      borderRadius: 15,
-                      borderWidth: 1,
-                      borderColor: colors.lineStrong,
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      marginRight: 12,
-                    }}
-                  >
-                    <AppText variant="small" color={colors.muted}>
-                      {String(index + 1).padStart(2, '0')}
-                    </AppText>
-                  </View>
-                  <View style={{ flex: 1 }}>
-                    <AppText variant="bodyStrong">Scenario {index + 1}</AppText>
-                    <MarkdownText
-                      text={scenario.clinician_notes || 'Open to view the clinician comparison.'}
-                      variant="small"
-                      color={colors.muted}
-                      style={{ marginTop: 2 }}
-                    />
-                  </View>
-                  <Ionicons name="chevron-forward" size={16} color={colors.mutedLight} />
-                </Pressable>
-              ))
-            )}
-          </Card>
 
           {report.notes && report.notes.length > 0 ? (
             <Card tone="flat">
@@ -318,7 +257,7 @@ export function PatientHomeScreen({ navigation }: Props) {
       ) : null}
 
       <AppText variant="micro" color={colors.mutedLight} style={{ textAlign: 'center', marginTop: spacing.xl, lineHeight: 15 }}>
-        Hemodynamic estimates are decision support, not a diagnosis or treatment recommendation.
+        These estimates are decision support, not a diagnosis or treatment recommendation.
       </AppText>
     </Screen>
   );

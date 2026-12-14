@@ -122,8 +122,8 @@ export function PatientDetailScreen({ navigation, route }: Props) {
 
       {notFound || (!report && !analysisQuery.isPending) ? (
         <EmptyState
-          title="No twin report yet"
-          message="This patient needs an initial EHR prior and a prediction before Tier 2 hemodynamics are available."
+          title="No report yet"
+          message="This patient needs a starting clinic record and a prediction before circulation estimates are available."
           action={
             <Button
               label="Add EHR reading"
@@ -153,7 +153,7 @@ export function PatientDetailScreen({ navigation, route }: Props) {
             flagCount={report.patient_summary?.red_flags?.length || 0}
           />
 
-          <SectionHeader kicker="Tier 2" title="Hemodynamics" subtitle="Deterministic Windkessel parameters" />
+          <SectionHeader kicker="Circulation" title="Circulation values" subtitle="Model-estimated values" />
           <Card>
             <MarkdownText
               text={report.clinician_summary?.text}
@@ -166,13 +166,13 @@ export function PatientDetailScreen({ navigation, route }: Props) {
               <Badge label={titleCase(String(report.clinician_summary?.hemodynamic_assessment?.arterial_compliance_category || 'compliance n/a'))} tone="violet" />
             </View>
             <AppText variant="micro" color={colors.muted} style={{ marginTop: spacing.sm }}>
-              Model error ±{String(report.clinician_summary?.hemodynamic_assessment?.model_error_rmse_mmhg || '10.6')} mmHg patient RMSE.
+              Typical model error ±{String(report.clinician_summary?.hemodynamic_assessment?.model_error_rmse_mmhg || '10.6')} mmHg.
             </AppText>
           </Card>
 
           <Card>
             <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: spacing.sm }}>
-              <AppText variant="h3">Windkessel parameters</AppText>
+              <AppText variant="h3">Circulation model</AppText>
               <ValidationBadge compact />
             </View>
             {['R', 'C', 'SV'].map((key) => (
@@ -234,7 +234,7 @@ export function PatientDetailScreen({ navigation, route }: Props) {
 
           <SectionHeader kicker="Next step" title="Clinical actions" />
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm }}>
-            <ActionButton icon="pulse-outline" label="Live monitor" caption="WebSocket telemetry" onPress={() => navigation.navigate('LiveTelemetry', { patientId, patientName })} />
+            <ActionButton icon="pulse-outline" label="Live monitor" caption="Live waveform sharing" onPress={() => navigation.navigate('LiveTelemetry', { patientId, patientName })} />
             <ActionButton icon="document-text-outline" label="Cardiologist dossier" caption="Tier 3 report" onPress={() => navigation.navigate('Dossier', { patientId, patientName })} />
             <ActionButton icon="git-compare-outline" label="Run what-if" caption="Simulate & promote" onPress={() => navigation.navigate('ClinicianWhatIf', { patientId, patientName })} />
             <ActionButton icon="shield-checkmark-outline" label="Audit log" caption="Access trail" onPress={() => navigation.navigate('PatientAudit', { patientId, patientName })} />

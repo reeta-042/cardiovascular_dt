@@ -5,7 +5,7 @@ import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { getScenarioChart, promoteScenario, runWhatIf } from '../../api/assistant';
 import { getAnalysis } from '../../api/patients';
 import { colors, fonts, radius, spacing } from '../../theme';
-import { AppText, Button, Card, Divider, ErrorBlock, LoadingBlock, Screen, SectionHeader, TextField } from '../../components/ui';
+import { AppText, Button, Card, ErrorBlock, LoadingBlock, Screen, SectionHeader, TextField } from '../../components/ui';
 import { HypotheticalBanner } from '../../components/HypotheticalBanner';
 import { MarkdownText } from '../../components/MarkdownText';
 import { WaveformChart } from '../../components/WaveformChart';
@@ -28,14 +28,13 @@ export function ClinicianWhatIfScreen({ route }: Props) {
   const [scenario, setScenario] = useState<any>(null);
   const [chart, setChart] = useState<any>(null);
   const [notes, setNotes] = useState('');
-  const [sharePatient, setSharePatient] = useState(false);
   const [shareCardiologist, setShareCardiologist] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const runMutation = useMutation({
     mutationFn: async () => {
       const report = analysis.data?.report;
-      if (!report) throw new Error('No baseline twin report is available for this patient.');
+      if (!report) throw new Error('No baseline report is available for this patient.');
       const changes: { parameter: string; mode: 'set'; value: number }[] = [];
       if (sbp !== '' && Number(sbp) !== Math.round(Number(report.pressure?.SBP?.value))) {
         changes.push({ parameter: 'sbp', mode: 'set', value: Number(sbp) });
@@ -65,13 +64,13 @@ export function ClinicianWhatIfScreen({ route }: Props) {
   const promoteMutation = useMutation({
     mutationFn: () =>
       promoteScenario(patientId, scenario.scenario_id, {
-        share_with_patient: sharePatient,
+        share_with_patient: false,
         share_with_cardiologist: shareCardiologist,
         clinician_notes: notes.trim() || undefined,
       }),
     onSuccess: () => {
       Alert.alert('Scenario promoted', 'Visibility was updated for this scenario.');
-      setScenario((prev: any) => prev ? { ...prev, clinician_notes: notes, promoted_to_patient: sharePatient, promoted_to_cardiologist: shareCardiologist } : prev);
+      setScenario((prev: any) => prev ? { ...prev, clinician_notes: notes, promoted_to_patient: false, promoted_to_cardiologist: shareCardiologist } : prev);
     },
     onError: (err) => Alert.alert('Could not promote', err instanceof Error ? err.message : 'Try again.'),
   });
@@ -111,9 +110,9 @@ export function ClinicianWhatIfScreen({ route }: Props) {
         </AppText>
       </View>
 
-      <HypotheticalBanner text="Clinician simulation. Promoted scenarios appear in the patient feed and/or Tier 3 dossier with the hypothetical banner." />
+      <HypotheticalBanner text="Clinician simulation. These results stay in the clinician workspace and are never shown in the patient app." />
 
-      <SectionHeader kicker="Inputs" title="Parameters" subtitle="Prefilled from the current twin" />
+      <SectionHeader kicker="Inputs" title="Parameters" subtitle="Prefilled from the current report" />
       <Card>
         {analysis.isPending ? <LoadingBlock /> : null}
         {analysis.isError ? <ErrorBlock message={(analysis.error as Error).message} onRetry={() => analysis.refetch()} /> : null}
@@ -200,15 +199,15 @@ export function ClinicianWhatIfScreen({ route }: Props) {
             </Card>
           ) : null}
 
-          <SectionHeader kicker="Share" title="Promote scenario" subtitle="Patient feed or cardiologist dossier" />
+          <SectionHeader kicker="Share" title="Promote scenario" subtitle="Add to the cardiologist dossier" />
           <Card>
             <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-              <AppText variant="body">Share with patient</AppText>
-              <Switch value={sharePatient} onValueChange={setSharePatient} trackColor={{ true: colors.primary }} />
-            </View>
-            <Divider style={{ marginVertical: spacing.sm }} />
-            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-              <AppText variant="body">Share with cardiologist</AppText>
+              <View style={{ flex: 1, paddingRight: spacing.sm }}>
+                <AppText variant="body">Share with cardiologist</AppText>
+                <AppText variant="micro" color={colors.muted} style={{ marginTop: 2, lineHeight: 15 }}>
+                  Simulations are clinician-only and are not shown in the patient app.
+                </AppText>
+              </View>
               <Switch value={shareCardiologist} onValueChange={setShareCardiologist} trackColor={{ true: colors.primary }} />
             </View>
             <TextField
@@ -222,7 +221,7 @@ export function ClinicianWhatIfScreen({ route }: Props) {
             <Button
               label="Promote scenario"
               onPress={() => promoteMutation.mutate()}
-              disabled={!sharePatient && !shareCardiologist}
+              disabled={!shareCardiologist}
               loading={promoteMutation.isPending}
             />
           </Card>

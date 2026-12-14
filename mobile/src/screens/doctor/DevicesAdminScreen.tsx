@@ -25,6 +25,7 @@ export function DevicesAdminScreen(_props: Props) {
   const [label, setLabel] = useState('');
   const [model, setModel] = useState('ESP32-S3');
   const [firmware, setFirmware] = useState('');
+  const [serial, setSerial] = useState('');
   const [patientId, setPatientId] = useState('');
   const [pairPatientId, setPairPatientId] = useState('');
 
@@ -43,6 +44,7 @@ export function DevicesAdminScreen(_props: Props) {
         model: model.trim() || undefined,
         firmware: firmware.trim() || undefined,
         patient_id: patientId.trim() || undefined,
+        metadata: serial.trim() ? { serial: serial.trim() } : undefined,
       }),
     onSuccess: (device) => {
       void refetch();
@@ -81,7 +83,7 @@ export function DevicesAdminScreen(_props: Props) {
     mutationFn: (deviceId: string) => revokeDevice(deviceId),
     onSuccess: async () => {
       await refetch();
-      Alert.alert('Device revoked', 'The device can no longer upload packets.');
+      Alert.alert('Device revoked', 'The wearable can no longer send readings.');
     },
     onError: (err) => Alert.alert('Could not revoke', err instanceof ApiError ? err.message : 'Try again.'),
   });
@@ -100,14 +102,16 @@ export function DevicesAdminScreen(_props: Props) {
       <Card>
         <AppText variant="h3">Register a wearable</AppText>
         <AppText variant="small" color={colors.muted} style={{ marginTop: 4, marginBottom: spacing.md }}>
-          Registering returns a one-time credential to flash onto the ESP32. Pair it to a patient before capture.
+          Registering returns a device ID and a one-time credential. Flash both onto the wearable, then pair it to a
+          patient. The phone uses the ID to match the wearable to the right record.
         </AppText>
         <TextField label="Label" value={label} onChangeText={setLabel} placeholder="Ward A - Bed 3" />
         <View style={{ flexDirection: 'row', gap: spacing.sm }}>
           <TextField label="Model" value={model} onChangeText={setModel} containerStyle={{ flex: 1 }} />
           <TextField label="Firmware" value={firmware} onChangeText={setFirmware} placeholder="1.0.0" containerStyle={{ flex: 1 }} />
         </View>
-        <TextField label="Patient ID (optional)" value={patientId} onChangeText={setPatientId} placeholder="patient uuid" />
+        <TextField label="Serial (optional)" value={serial} onChangeText={setSerial} placeholder="Printed on the wearable" />
+        <TextField label="Patient ID (optional)" value={patientId} onChangeText={setPatientId} placeholder="patient ID" />
         <Button label="Register device" onPress={() => registerMutation.mutate()} loading={registerMutation.isPending} />
       </Card>
 
@@ -123,7 +127,7 @@ export function DevicesAdminScreen(_props: Props) {
       {query.isPending ? <LoadingBlock /> : null}
       {query.isError ? <ErrorBlock message={(query.error as Error).message} onRetry={() => query.refetch()} /> : null}
       {query.data && query.data.length === 0 ? (
-        <EmptyState title="No devices" message="Register an ESP32 wearable to begin provisioning." />
+        <EmptyState title="No devices" message="Register a wearable to begin provisioning." />
       ) : null}
       {query.data?.map((device) => (
         <Card key={device.device_id}>
@@ -132,11 +136,12 @@ export function DevicesAdminScreen(_props: Props) {
             <Badge label={device.status} tone={device.status === 'active' ? 'success' : device.status === 'maintenance' ? 'warn' : 'default'} dot />
           </View>
           <AppText variant="tiny" color={colors.muted} style={{ marginTop: 3 }}>
-            {device.device_id}
+            ID {device.device_id}
           </AppText>
           <View style={{ marginTop: spacing.sm }}>
             <KeyValue label="Patient" value={device.patient_id ? device.patient_id.slice(0, 12) + '...' : 'unpaired'} />
             <KeyValue label="Firmware" value={device.firmware || '--'} />
+            <KeyValue label="Serial" value={String(device.metadata?.serial || '--')} />
             <KeyValue label="Last seen" value={relativeTime(device.last_seen_at)} />
           </View>
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, marginTop: spacing.md }}>

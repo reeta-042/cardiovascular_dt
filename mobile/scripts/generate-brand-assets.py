@@ -1,4 +1,4 @@
-"""Generate CardioTwin app icons and splash mark from one geometry.
+"""Generate CardioSynX app icons and splash mark from one geometry.
 
 Requires Pillow (pip install pillow). Run from mobile/:
     python scripts/generate-brand-assets.py
