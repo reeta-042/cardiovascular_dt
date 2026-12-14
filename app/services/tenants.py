@@ -711,7 +711,7 @@ def _link_code_dict(row: HospitalLinkCodeRow) -> Dict[str, Any]:
         "use_count": row.use_count,
         "expires_at": row.expires_at,
         "revoked_at": row.revoked_at,
-        "qr_payload": f"cardiotwin://link?code={row.code}&hospital_id={row.hospital_id}",
+        "qr_payload": f"cardiosynx://link?code={row.code}&hospital_id={row.hospital_id}",
         "created_at": row.created_at,
     }
 
