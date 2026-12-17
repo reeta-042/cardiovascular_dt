@@ -4,19 +4,19 @@ import { Buffer } from 'buffer';
 import { ApiError } from '../api/client';
 import { useAuthStore } from '../store/authStore';
 import {
+  BINARY_CMD_START,
+  BINARY_CMD_STOP,
   BLE_CONNECT_TIMEOUT_MS,
   BLE_CONTROL_UUID,
   BLE_MTU,
   BLE_NAME_PREFIX,
   BLE_SCAN_TIMEOUT_MS,
   BLE_SERVICE_UUID,
-  BLE_STATUS_UUID,
   BLE_STREAM_UUID,
   CAPTURE_SECONDS,
-  CAPTURE_TIMEOUT_SECONDS,
+  CAPTURE_TARGET_SAMPLES,
   Command,
   DEFAULT_SAMPLE_RATE_HZ,
-  FrameType,
   LIVE_WINDOW_SAMPLES,
 } from './constants';
 import {
@@ -27,11 +27,12 @@ import {
   uuidFromText,
 } from './ctb1';
 import {
+  BinaryPacketParser,
   CaptureAssembler,
   FrameParser,
-  decodeSampleFrame,
   decodeStatus,
   encodeCommand,
+  encodeTextCommand,
   type WearableStatus,
 } from './protocol';
 import {
@@ -95,6 +96,7 @@ class BleController {
   private appStateSubscription: { remove(): void } | null = null;
 
   private parser = new FrameParser();
+  private binaryParser = new BinaryPacketParser();
   private assembler = new CaptureAssembler();
   private liveEcg: number[] = [];
   private livePpg: number[] = [];
@@ -111,6 +113,11 @@ class BleController {
   private shouldReconnect = false;
   private reconnectAttempts = 0;
   private lastDeviceId: string | null = null;
+  private activeServiceUuid = BLE_SERVICE_UUID;
+  private activeStreamUuid = BLE_STREAM_UUID;
+  private activeControlUuid = BLE_CONTROL_UUID;
+  private lastPacketNumber: number | null = null;
+  private droppedPackets = 0;
 
   get nativeAvailable(): boolean {
     return Platform.OS !== 'web';
@@ -156,11 +163,12 @@ class BleController {
     await this.manager.stopDeviceScan().catch(() => undefined);
     useBleStore.setState({ nearby: [], scanning: true, error: null });
     this.parser.reset();
+    this.binaryParser.reset();
     this.assembler.reset();
 
     try {
       await this.manager.startDeviceScan(
-        includeAll ? null : [BLE_SERVICE_UUID],
+        null,
         { allowDuplicates: false, scanMode: ScanMode.LowLatency },
         (error, scanned) => {
           if (error) {
@@ -174,6 +182,7 @@ class BleController {
           const compatible =
             name.toLowerCase().includes(BLE_NAME_PREFIX.toLowerCase()) ||
             advertised.includes(BLE_SERVICE_UUID.toLowerCase());
+          if (!includeAll && !compatible) return;
           const entry: NearbyWearable = {
             id: scanned.id,
             name,
@@ -220,11 +229,10 @@ class BleController {
       });
       this.device = device;
       await device.discoverAllServicesAndCharacteristics();
+      await this.resolveGattCharacteristics(device);
       this.reconnectAttempts = 0;
       this.attachDevice(device);
       useBleStore.setState({ connecting: false, error: null });
-      await this.readStatus();
-      await this.sendCommand(Command.IDENTIFY);
       void this.refreshQueue();
     } catch (error) {
       const message = friendlyBleError(error);
@@ -296,6 +304,9 @@ class BleController {
     this.captureStartUs = this.captureStartedAt * 1000;
     this.assembler.reset();
     this.parser.reset();
+    this.binaryParser.reset();
+    this.lastPacketNumber = null;
+    this.droppedPackets = 0;
     this.startedStreamForCapture = !useBleStore.getState().streaming;
     useBleStore.setState({
       error: null,
@@ -410,6 +421,40 @@ class BleController {
     });
   }
 
+  private async resolveGattCharacteristics(device: Device) {
+    this.activeServiceUuid = BLE_SERVICE_UUID;
+    this.activeStreamUuid = BLE_STREAM_UUID;
+    this.activeControlUuid = BLE_CONTROL_UUID;
+    try {
+      const services = await device.services();
+      const standardPrefixes = ['00001800', '00001801', '0000180a', '0000180f'];
+      const ordered = [...services].sort((a, b) => {
+        const aMatch = a.uuid.toLowerCase() === BLE_SERVICE_UUID.toLowerCase() ? 0 : 1;
+        const bMatch = b.uuid.toLowerCase() === BLE_SERVICE_UUID.toLowerCase() ? 0 : 1;
+        return aMatch - bMatch;
+      });
+      for (const service of ordered) {
+        const lower = service.uuid.toLowerCase();
+        if (standardPrefixes.some((prefix) => lower.startsWith(prefix))) continue;
+        const chars = await service.characteristics();
+        const stream =
+          chars.find((c) => c.uuid.toLowerCase() === BLE_STREAM_UUID.toLowerCase()) ||
+          chars.find((c) => c.isNotifiable);
+        const control =
+          chars.find((c) => c.uuid.toLowerCase() === BLE_CONTROL_UUID.toLowerCase()) ||
+          chars.find((c) => c.isWritableWithResponse || c.isWritableWithoutResponse);
+        if (stream && control) {
+          this.activeServiceUuid = service.uuid;
+          this.activeStreamUuid = stream.uuid;
+          this.activeControlUuid = control.uuid;
+          return;
+        }
+      }
+    } catch {
+      // Fall back to default UUIDs if dynamic discovery fails.
+    }
+  }
+
   private attachDevice(device: Device) {
     this.detachSubscriptions();
     const name = device.localName || device.name || 'CardioSynX wearable';
@@ -426,10 +471,13 @@ class BleController {
     };
     useBleStore.setState({ connected: info, error: null, liveRateHz: DEFAULT_SAMPLE_RATE_HZ });
     this.parser.reset();
+    this.binaryParser.reset();
     this.assembler.reset();
+    this.lastPacketNumber = null;
+    this.droppedPackets = 0;
     this.streamSubscription = device.monitorCharacteristicForService(
-      BLE_SERVICE_UUID,
-      BLE_STREAM_UUID,
+      this.activeServiceUuid,
+      this.activeStreamUuid,
       (error, characteristic) => {
         if (error) return;
         if (!characteristic?.value) return;
@@ -438,14 +486,6 @@ class BleController {
         } catch {
           useBleStore.setState({ error: 'A Bluetooth data frame could not be read.' });
         }
-      },
-    );
-    this.statusSubscription = device.monitorCharacteristicForService(
-      BLE_SERVICE_UUID,
-      BLE_STATUS_UUID,
-      (error, characteristic) => {
-        if (error || !characteristic?.value) return;
-        this.applyStatus(decodeStatus(fromBase64(characteristic.value)));
       },
     );
     this.disconnectSubscription = device.onDisconnected(() => {
@@ -461,16 +501,6 @@ class BleController {
     this.streamSubscription = null;
     this.statusSubscription = null;
     this.disconnectSubscription = null;
-  }
-
-  private async readStatus(): Promise<void> {
-    if (!this.device) return;
-    try {
-      const characteristic = await this.device.readCharacteristicForService(BLE_SERVICE_UUID, BLE_STATUS_UUID);
-      if (characteristic.value) this.applyStatus(decodeStatus(fromBase64(characteristic.value)));
-    } catch {
-      // Status is optional; streaming can still work.
-    }
   }
 
   private applyStatus(status: WearableStatus) {
@@ -495,28 +525,22 @@ class BleController {
   }
 
   private onNotification(bytes: Uint8Array) {
-    const frames = this.parser.push(bytes);
-    for (const frame of frames) {
-      switch (frame.type) {
-        case FrameType.SAMPLE_PAIRS: {
-          const { ecg, ppg } = decodeSampleFrame(frame.payload);
-          if (ecg.length) this.onSamples(ecg, ppg);
-          break;
-        }
-        case FrameType.CAPTURE_SLICE: {
-          const packets = this.assembler.push(frame.payload);
-          packets.forEach((packet) => this.onPacket(packet));
-          break;
-        }
-        case FrameType.STATUS:
-          this.applyStatus(decodeStatus(frame.payload));
-          break;
-        case FrameType.DEVICE_ERROR:
-          useBleStore.setState({ error: Buffer.from(frame.payload).toString('utf8').slice(0, 200) });
-          break;
-        default:
-          break;
+    const packets = this.binaryParser.push(bytes);
+    for (const packet of packets) {
+      if (this.lastPacketNumber !== null && packet.packetNumber > this.lastPacketNumber + 1) {
+        this.droppedPackets += packet.packetNumber - this.lastPacketNumber - 1;
       }
+      this.lastPacketNumber = packet.packetNumber;
+
+      if (!packet.credible) {
+        // Discard non-credible packets (e.g. lead-off or interruption);
+        // capture continues until CAPTURE_TARGET_SAMPLES credible samples arrive.
+        continue;
+      }
+      if (packet.heartRate > 0 && packet.heartRate <= 250) {
+        useBleStore.setState({ liveHeartRate: packet.heartRate });
+      }
+      if (packet.ecg.length) this.onSamples(packet.ecg, packet.ppg);
     }
   }
 
@@ -587,37 +611,21 @@ class BleController {
       this.clearCaptureTimer();
       return;
     }
-    const elapsed = (Date.now() - this.captureStartedAt) / 1000;
     const rate = state.connected?.sampleRateHz || state.liveRateHz || DEFAULT_SAMPLE_RATE_HZ;
-    const progress = Math.max(0, Math.min(1, elapsed / CAPTURE_SECONDS));
+    const targetSamples = CAPTURE_TARGET_SAMPLES;
+    const collected = Math.min(this.captureEcg.length, this.capturePpg.length);
+    const progress = Math.max(0, Math.min(1, collected / targetSamples));
     useBleStore.setState({
       capture: {
         ...state.capture,
         active: true,
-        seconds: Math.min(CAPTURE_SECONDS, Math.round(elapsed)),
-        samples: this.captureEcg.length,
+        seconds: Math.min(CAPTURE_SECONDS, Math.floor(collected / rate)),
+        samples: collected,
         progress,
         error: null,
       },
     });
-    if (elapsed >= CAPTURE_TIMEOUT_SECONDS) {
-      if (this.captureEcg.length >= rate) {
-        void this.completeSampleCapture(rate);
-      } else {
-        useBleStore.setState({
-          capture: {
-            ...state.capture,
-            active: false,
-            error: 'No usable signal arrived. Check that the wearable is on and try again.',
-          },
-        });
-        this.clearCaptureTimer();
-        if (this.startedStreamForCapture) {
-          void this.sendCommand(Command.STOP);
-          useBleStore.setState({ streaming: false });
-        }
-      }
-    } else if (elapsed >= CAPTURE_SECONDS && this.captureEcg.length >= rate * CAPTURE_SECONDS * 0.93) {
+    if (collected >= targetSamples) {
       void this.completeSampleCapture(rate);
     }
   }
@@ -641,13 +649,9 @@ class BleController {
     if (!state.capture.active || this.finishingCapture) return;
     this.finishingCapture = true;
     this.clearCaptureTimer();
-    const wanted = Math.min(Math.round(rate * CAPTURE_SECONDS), this.captureEcg.length, this.capturePpg.length);
-    if (wanted < rate) {
-      this.failCapture('The signal was too short to make a reliable reading. Keep still and try again.');
-      return;
-    }
-    if (wanted < rate * CAPTURE_SECONDS * 0.93) {
-      this.failCapture('Only ' + Math.floor(wanted / rate) + ' seconds arrived. Keep the wearable in place and try again.');
+    const wanted = Math.min(CAPTURE_TARGET_SAMPLES, this.captureEcg.length, this.capturePpg.length);
+    if (wanted < CAPTURE_TARGET_SAMPLES) {
+      this.failCapture('Not enough credible samples arrived. Keep the wearable in place and try again.');
       return;
     }
     const ecg = this.captureEcg.slice(0, wanted);
@@ -761,12 +765,28 @@ class BleController {
 
   private async sendCommand(command: number, argument?: Uint8Array) {
     if (!this.device) return;
-    const value = toBase64(encodeCommand(command, argument));
+    let payload: Uint8Array;
+    if (command === Command.START_SAMPLES) {
+      payload = encodeTextCommand(BINARY_CMD_START);
+    } else if (command === Command.STOP) {
+      payload = encodeTextCommand(BINARY_CMD_STOP);
+    } else {
+      payload = encodeCommand(command, argument);
+    }
+    const value = toBase64(payload);
     try {
-      await this.device.writeCharacteristicWithResponseForService(BLE_SERVICE_UUID, BLE_CONTROL_UUID, value);
+      await this.device.writeCharacteristicWithResponseForService(
+        this.activeServiceUuid,
+        this.activeControlUuid,
+        value,
+      );
     } catch {
       try {
-        await this.device.writeCharacteristicWithoutResponseForService(BLE_SERVICE_UUID, BLE_CONTROL_UUID, value);
+        await this.device.writeCharacteristicWithoutResponseForService(
+          this.activeServiceUuid,
+          this.activeControlUuid,
+          value,
+        );
       } catch (error) {
         useBleStore.setState({ error: friendlyBleError(error) });
       }

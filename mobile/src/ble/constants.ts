@@ -1,11 +1,12 @@
 /**
- * CardioSynX wearable radio profile, version 1.
+ * CardioSynX wearable radio profile.
  *
- * The wearable exposes one primary service with three characteristics:
- * a writable control channel, a notifying data channel, and a readable
- * status channel. Data notifications carry small frames; sample frames hold
- * pairs of 16-bit ECG/PPG values and packet frames hold slices of a finished
- * binary capture.
+ * Hardware exposes two GATT characteristics under the primary service:
+ * 1. Stream (notify-only): pushes 212-byte BinaryPacket structs (25 samples each).
+ * 2. Control (read/write): accepts start/stop commands and responds with "OK".
+ *
+ * TODO: Confirm the exact UUIDs, device name prefix, magic, version,
+ * start/stop command bytes, and ADC scaling with the hardware team.
  */
 
 export const BLE_SERVICE_UUID = '8ec90001-f315-4f60-9fb8-838830daea50';
@@ -17,6 +18,28 @@ export const BLE_NAME_PREFIX = 'CardioSynX';
 export const BLE_MTU = 247;
 export const BLE_SCAN_TIMEOUT_MS = 15000;
 export const BLE_CONNECT_TIMEOUT_MS = 12000;
+
+/** Hardware BinaryPacket layout (BUFFER_SIZE = 25 -> 212 bytes total). */
+export const BINARY_PACKET_BUFFER_SIZE = 25;
+export const BINARY_PACKET_HEADER_BYTES = 8; // uint16 magic + uint8 version + uint8 flag + uint32 packetNumber
+export const BINARY_PACKET_SAMPLES_BYTES = BINARY_PACKET_BUFFER_SIZE * 4 * 2; // int32 ECG[25] + uint32 PPG[25]
+export const BINARY_PACKET_TRAILER_BYTES = 4; // int16 HEARTRATE + int16 SPO2
+export const BINARY_PACKET_TOTAL_BYTES =
+  BINARY_PACKET_HEADER_BYTES + BINARY_PACKET_SAMPLES_BYTES + BINARY_PACKET_TRAILER_BYTES;
+export const BINARY_PACKET_FLAG_CREDIBLE = 0;
+
+/** Confirmed hardware BinaryPacket header & scaling. */
+export const BINARY_PACKET_MAGIC: number | null = 0x4354;
+export const BINARY_PACKET_VERSION: number | null = 1;
+export const BINARY_PACKET_LITTLE_ENDIAN = true;
+
+/** Divide 24-bit ECG (in int32) by 2^8 and 18-bit PPG (in uint32) by 2^2. */
+export const BINARY_PACKET_ECG_DIVISOR = 256;
+export const BINARY_PACKET_PPG_DIVISOR = 4;
+
+/** Control characteristic commands (hardware responds "OK"). */
+export const BINARY_CMD_START = 'START';
+export const BINARY_CMD_STOP = 'STOP';
 
 /** Every notification starts with 0xA5 0x5A, a type byte and a length byte. */
 export const FRAME_SYNC_0 = 0xa5;
@@ -43,5 +66,6 @@ export const Command = {
 
 export const DEFAULT_SAMPLE_RATE_HZ = 125;
 export const CAPTURE_SECONDS = 30;
+export const CAPTURE_TARGET_SAMPLES = DEFAULT_SAMPLE_RATE_HZ * CAPTURE_SECONDS; // 3,750 credible samples (150 packets)
 export const CAPTURE_TIMEOUT_SECONDS = 35;
 export const LIVE_WINDOW_SAMPLES = 500;

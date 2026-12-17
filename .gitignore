@@ -133,3 +133,4 @@ Thumbs.db
 *.swp
 
 .agents/
+.claude/

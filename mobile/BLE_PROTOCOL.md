@@ -1,125 +1,58 @@
-# CardioSynX wearable radio profile (v1)
+# CardioSynX wearable radio profile (BinaryPacket)
 
 This is the Bluetooth Low Energy contract between the CardioSynX mobile app and
-the wearable. Firmware must follow it exactly; the app does not simulate
-samples or invent readings.
+the wearable hardware.
 
-The phone is the gateway. It receives raw ECG and pulse samples, builds the
-backend's canonical `CTB1` binary recording, verifies the checksums, saves the
-recording as a `.bin` file, and uploads it to `/sensor/uploads`.
+The phone is the gateway. It receives packed `BinaryPacket` notifications,
+discards non-credible packets (`flag != 0`), collects `125 * 30 = 3,750`
+credible samples (`150` valid packets), builds the backend's canonical `CTB1`
+binary recording, verifies the checksums, saves the recording as a `.bin` file,
+and uploads it to `/sensor/uploads`.
 
 ## Advertising
 
-- Advertise the primary service UUID below in the advertisement or scan
-  response.
-- Use a local name that starts with `CardioSynX` (for example
-  `CardioSynX-4F21`).
-- The app asks for an MTU of 247 on Android. Frames must still fit a 23-byte
-  default MTU if negotiation is not available, so keep notifications at or
-  below 20 payload bytes when possible, or negotiate before streaming.
+- Local name prefix: `CardioSynX`.
+- The app scans all nearby BLE peripherals and matches any device whose name
+  starts with `CardioSynX` (or advertises the default service UUID).
+- The app requests an MTU of `247` on Android so each 212-byte `BinaryPacket`
+  fits in a single notification.
 
-## GATT service
+## GATT service (2 characteristics, discovered on connect)
 
-| Object | UUID |
-| --- | --- |
-| Service | `8ec90001-f315-4f60-9fb8-838830daea50` |
-| Control (write / write without response) | `8ec90002-f315-4f60-9fb8-838830daea50` |
-| Data (notify) | `8ec90003-f315-4f60-9fb8-838830daea50` |
-| Status (read / notify) | `8ec90004-f315-4f60-9fb8-838830daea50` |
+On connect, the app discovers the wearable's custom GATT service and binds:
+- **Control (Read / Write):** accepts ASCII uppercase `"START"` and `"STOP"`;
+  firmware responds `"OK"`.
+- **Stream (Notify only):** pushes 212-byte `BinaryPacket` structs at `125 Hz`
+  (25 samples per packet = 5 packets/sec).
 
-Subscribe to the data characteristic before starting a stream. The status
-characteristic is optional but strongly recommended; the app reads it on
-connect and subscribes if it supports notifications.
+## Stream packet (`BinaryPacket`, 212 bytes, little-endian)
 
-Firmware must require an encrypted, bonded link (LE Secure Connections) for the
-control and data characteristics and reject unauthenticated writes. Patient and
-device identity are still checked by the backend on every upload.
+Every notification on the Stream characteristic carries one packed
+`BinaryPacket` with `BUFFER_SIZE = 25`:
 
-## Data frames
+```c
+struct __attribute__((packed)) BinaryPacket {
+    uint16_t magic;         // 0x4354
+    uint8_t  version;       // 1
+    uint8_t  flag;          // 0 = credible, 1 = not credible (e.g. lead-off)
+    uint32_t packetNumber;
 
-Every notification on the data characteristic is one frame:
+    int32_t  ECG[25];       // 24-bit signed in 32-bit container -> divide by 256 (2^8)
+    uint32_t PPG[25];       // 18-bit unsigned in 32-bit container -> divide by 4 (2^2)
 
-| Offset | Size | Field |
-| --- | --- | --- |
-| 0 | 1 | Sync byte `0xA5` |
-| 1 | 1 | Sync byte `0x5A` |
-| 2 | 1 | Frame type |
-| 3 | 1 | Payload length (0-255) |
-| 4 | N | Payload |
-
-| Type | Name | Payload |
-| --- | --- | --- |
-| `0x01` | Capture slice | Contiguous bytes of one finished `CTB1` recording |
-| `0x02` | Sample pairs | Repeated little-endian `[ECG int16, PPG int16]` pairs |
-| `0x03` | Status | UTF-8 JSON object |
-| `0x04` | Device error | UTF-8 message shown to the patient |
-
-The app tolerates frames split across notifications and multiple frames in one
-notification. Keep each payload at or below 236 bytes.
-
-### Sample pairs
-
-Each pair is four bytes:
-
-```text
-int16 little-endian ECG, then int16 little-endian PPG
-ECG is in ADC units, PPG is in ADC counts.
+    int16_t  HEARTRATE;     // BPM
+    int16_t  SPO2;          // %
+};
 ```
 
-Send one pair per sample time. ECG and PPG must be sampled at the same instant.
-The app accumulates pairs into a 30-second window at 125 Hz (3,750 pairs per
-channel).
-
-### Status JSON
-
-Example:
-
-```json
-{
-  "battery": 87,
-  "firmware": "1.0.0",
-  "device_id": "0d5f0a3e-...",
-  "serial": "CT-4F21",
-  "sample_rate_hz": 125,
-  "streaming": true,
-  "mode": "samples"
-}
-```
-
-- `device_id` is the UUID issued by the hospital when the wearable was
-  registered. It lets the phone match the radio to the correct record.
-- `sample_rate_hz` must match the rate actually used for sample frames.
-- `battery` is a percentage from 0 to 100.
-- Unknown fields are ignored.
-
-## Control commands
-
-The app writes a frame of type `0x10` to the control characteristic. The first
-payload byte is the command; any argument follows it.
-
-| Command | Value | Meaning |
-| --- | --- | --- |
-| `START_SAMPLES` | `0x01` | Start streaming `[ECG, PPG]` sample pairs |
-| `START_CAPTURE` | `0x02` | Start a device-built capture (optional) |
-| `STOP` | `0x03` | Stop streaming or capture |
-| `REQUEST_STATUS` | `0x04` | Publish the current status frame |
-| `SET_SAMPLE_RATE` | `0x05` | Argument: uint16 little-endian target rate |
-| `IDENTIFY` | `0x06` | Publish status including `device_id` |
-
-The app starts `START_SAMPLES` when the patient opens live view or starts a
-30-second recording. It sends `STOP` when live view ends or a recording is
-complete.
-
-## Capture slice mode (optional)
-
-A firmware build can instead stream a complete `CTB1` recording in
-`0x01` slices. The app reassembles slices by reading the `CTB1` magic and the
-declared payload length, verifies the payload CRC-32 and the SHA-256 trailer,
-then re-signs the packet for the patient and device UUIDs on the phone record.
-
-If both modes are implemented, report `"mode": "samples"` or
-`"mode": "capture"` in the status frame. The app currently requests sample
-mode; capture-slice mode is accepted when the device sends it.
+- **Credibility (`flag`):** Only packets with `flag == 0` are kept. Packets
+  with `flag != 0` (lead-off detection or interruption) are discarded.
+- **Dropped packets & completion:** The app tracks `packetNumber` for dropped
+  BLE packets and completes a recording once `125 * 30 = 3,750` credible
+  samples (`150` valid packets of `25` samples) arrive, regardless of elapsed
+  wall-clock seconds.
+- **Scaling:** `ECG` is divided by `256` and `PPG` by `4` before packing into
+  `CTB1` `int16` samples.
 
 ## What the phone does with a recording
 
