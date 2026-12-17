@@ -45,8 +45,7 @@ from app.security.rbac import require_patient_access
 from app.services import assistant, uploads
 from app.services.observations import (
     analysis_bundle as _analysis_bundle,
-)
-from app.services.observations import (
+    latest_validated_record as _latest_validated_record,
     refresh_analysis as _refresh_analysis,
 )
 from app.store import store
@@ -95,6 +94,16 @@ def _record_event(record: Dict[str, Any]) -> None:
     )
     state = store.apply_twin_event(event)
     _refresh_analysis(patient_id, state, record)
+    # Shortcut: automatically build & cache the Windkessel EHR prior whenever a
+    # validated record arrives so subsequent sensor uploads fuse without an
+    # extra manual POST /ehr/priors round-trip.
+    try:
+        prior = build_ehr_prior(record)
+        prior_dict = prior.to_dict()
+        store.put_prior(patient_id, prior_dict.get("record_id") or record_id,
+                        prior_dict)
+    except PriorBuildError:
+        pass
 
 
 def require_api_key(x_api_key: Optional[str] = Header(default=None)) -> None:
@@ -365,6 +374,8 @@ def _fusion(patient_id: str, req: FusionRequest,
         patient_id=patient_id, theta_mean=mean, theta_cov=cov,
         last_updated=now, prior=prior_obj, model_version=model_version)
 
+    if record is None and prior is not None:
+        record = _latest_validated_record(patient_id, prior.get("record_id"))
     bundle = _analysis_bundle(
         patient_id, state,
         rule_derived=(record or {}).get("ehr_derived") or {},

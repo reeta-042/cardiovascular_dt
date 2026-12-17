@@ -133,6 +133,10 @@ class SensorObservationResponse(BaseModel):
     fs: float
     source: str = "sensor"
     timestamp: Optional[float] = None
+    fusion_mode: Optional[str] = None
+    pressures: Optional[Dict[str, float]] = None
+    hr_bpm: Optional[float] = None
+    plausible: Optional[bool] = None
 
 
 class SensorUploadResponse(BaseModel):
@@ -150,6 +154,10 @@ class SensorUploadResponse(BaseModel):
     ppg_count: Optional[int] = None
     capture_start_us: Optional[int] = None
     quality: Optional[float] = None
+    fusion_mode: Optional[str] = None
+    pressures: Optional[Dict[str, float]] = None
+    hr_bpm: Optional[float] = None
+    plausible: Optional[bool] = None
     raw_retention: Dict[str, Any] = Field(default_factory=dict)
 
 

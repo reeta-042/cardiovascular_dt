@@ -134,6 +134,10 @@ def _upload_response(row: Dict[str, Any],
         "ppg_count": row.get("ppg_count"),
         "capture_start_us": row.get("captured_at_us"),
         "quality": row.get("quality"),
+        "fusion_mode": result.get("fusion_mode"),
+        "pressures": result.get("pressures"),
+        "hr_bpm": result.get("hr_bpm"),
+        "plausible": result.get("plausible"),
         "raw_retention": retention,
     }
 
@@ -235,6 +239,14 @@ def _process_packet(data: bytes, meta: Dict[str, Any],
     validation = dict(base["validation_result"])
     validation["raw_retention_reason"] = raw.get("reason")
     validation["raw_retention_error"] = raw.get("error")
+    if observation.get("fusion_mode") is not None:
+        validation["fusion_mode"] = observation.get("fusion_mode")
+    if observation.get("pressures") is not None:
+        validation["pressures"] = observation.get("pressures")
+    if observation.get("hr_bpm") is not None:
+        validation["hr_bpm"] = observation.get("hr_bpm")
+    if observation.get("plausible") is not None:
+        validation["plausible"] = observation.get("plausible")
     updated = uploads.update_upload(
         upload_id, status="processed", processed_at=observation["timestamp"],
         quality=observation["quality"],

@@ -10,6 +10,8 @@ import numpy as np
 
 from app.errors import StageError
 from app.store import store
+from fusion.bayesian_fusion import fuse
+from physiology.numerical_windkessel import is_plausible, pressure_dict
 from sensor.feature_extraction import FEATURE_NAMES, extract_features_one
 from twin.analysis_layer import build_report
 from twin.prognosis import assess as assess_prognosis
@@ -18,7 +20,140 @@ from twin.sensor_observation import (
     features_and_prior_to_theta,
     observe,
 )
-from twin.state_schema import SensorWindowEvent, State
+from twin.state_schema import Prior, SensorWindowEvent, State
+
+
+def latest_validated_record(
+    patient_id: str,
+    record_id: Optional[str] = None,
+) -> Optional[Dict[str, Any]]:
+    """Return the referenced or most recent validated EHR record for a patient."""
+    if record_id:
+        rec = store.get_record(str(record_id))
+        if rec and rec.get("status") == "validated" and str(rec.get("patient_id")) == patient_id:
+            return rec
+    for rec in store.list_records(patient_id, limit=25):
+        if rec.get("status") == "validated":
+            return rec
+    return None
+
+
+def auto_fuse_observation(
+    patient_id: str,
+    observation: Dict[str, Any],
+    *,
+    prior: Optional[Dict[str, Any]] = None,
+    record: Optional[Dict[str, Any]] = None,
+    model: str = "cardiosynx",
+    timestamp: Optional[float] = None,
+) -> Dict[str, Any]:
+    """Run canonical fusion (cardiosynx v2b + Bayesian covariance, or sensor_only),
+    solve exact Windkessel pressures, and persist latest fusion + analysis report.
+
+    Leaves the event-sourced twin_state untouched so replay_twin_state() stays exact.
+    """
+    now = float(timestamp if timestamp is not None else observation.get("timestamp") or time.time())
+    prior = prior if prior is not None else store.get_prior(patient_id)
+    record = (
+        record
+        if record is not None
+        else latest_validated_record(patient_id, (prior or {}).get("record_id"))
+    )
+
+    if prior is None:
+        fused: Dict[str, Any] = {
+            "mean": np.asarray(observation["theta_mean"], dtype=np.float64).tolist(),
+            "covariance": np.asarray(observation["theta_cov"], dtype=np.float64).tolist(),
+            "quality": float(observation["quality"]),
+            "version": "sensor_only",
+            "provenance": {
+                "mode": "sensor_only",
+                "model": "cardiosynx_sensor.ckpt",
+            },
+            "notes": ["sensor_only"],
+        }
+        model_version = "cardiosynx_sensor.ckpt"
+        prior_obj = None
+    else:
+        result = fuse(
+            np.asarray(prior["mean"], dtype=np.float64),
+            np.asarray(prior["covariance"], dtype=np.float64),
+            float(prior["quality"]),
+            np.asarray(observation["theta_mean"], dtype=np.float64),
+            np.asarray(observation["theta_cov"], dtype=np.float64),
+            float(observation["quality"]),
+            provenance={
+                "prior_version": prior.get("version"),
+                "prior_source": prior.get("source"),
+                "sensor_source": observation.get("source"),
+            },
+        )
+        fused = result.to_dict()
+        model_version = "bayesian-fusion-v1"
+        if model == "cardiosynx" and "features" in observation:
+            feature_values = [observation["features"][name] for name in FEATURE_NAMES]
+            cardiosynx_mean = features_and_prior_to_theta(
+                feature_values,
+                prior["mean"],
+                prior["covariance"],
+                prior["quality"],
+            )
+            fused["mean"] = cardiosynx_mean.tolist()
+            fused["provenance"] = {
+                **fused.get("provenance", {}),
+                "mode": "cardiosynx_prior_aware",
+                "model": "cardiosynx.ckpt",
+            }
+            fused.setdefault("notes", []).append(
+                "CardioSynx predicted theta from ECG/PPG features and the "
+                "EHR prior; Bayesian covariance is retained for uncertainty."
+            )
+            model_version = "cardiosynx.ckpt"
+        prior_obj = Prior(
+            mean=np.asarray(prior["mean"], dtype=np.float64),
+            cov=np.asarray(prior["covariance"], dtype=np.float64),
+            quality=float(prior["quality"]),
+            version=str(prior.get("version") or "ehr-prior-v2-windkessel-calibrated"),
+            timestamp=float(prior.get("timestamp") or now),
+            source=str(prior.get("source") or "ehr"),
+        )
+
+    mean = np.asarray(fused["mean"], dtype=np.float64)
+    cov = np.asarray(fused["covariance"], dtype=np.float64)
+    pressures = pressure_dict(float(mean[0]), float(mean[1]), float(mean[2]), float(mean[3]))
+    plausible = bool(is_plausible(np.array([
+        pressures["SBP"], pressures["DBP"], pressures["MAP"], pressures["PP"],
+    ])))
+
+    report_state = State(
+        patient_id=patient_id,
+        theta_mean=mean,
+        theta_cov=cov,
+        last_updated=now,
+        prior=prior_obj,
+        model_version=model_version,
+    )
+    bundle = analysis_bundle(
+        patient_id,
+        report_state,
+        rule_derived=(record or {}).get("ehr_derived") or {},
+        static=(record or {}).get("static") or {},
+    )
+    fusion_out = dict(fused)
+    fusion_out["pressures"] = pressures
+    fusion_out["plausible"] = plausible
+    fusion_out["patient_id"] = patient_id
+    fusion_out["timestamp"] = now
+    store.put_fusion(patient_id, fusion_out)
+    store.put_report(patient_id, bundle["report"])
+    return {
+        "fusion": fusion_out,
+        "pressures": pressures,
+        "plausible": plausible,
+        "hr_bpm": round(float(mean[2]), 1),
+        "fusion_mode": str(fusion_out.get("provenance", {}).get("mode") or "sensor_only"),
+        **bundle,
+    }
 
 
 def analysis_bundle(patient_id: str, state: State,
@@ -142,10 +277,9 @@ def observe_patient(patient_id: str, ecg, ppg, fs: float, *,
         "timestamp": time.time(),
         "source": "sensor",
     }
-    state = None
     if (store.get_twin_state(patient_id) is not None
             or store.get_prior(patient_id) is not None):
-        state = store.apply_twin_event(SensorWindowEvent(
+        store.apply_twin_event(SensorWindowEvent(
             patient_id=patient_id,
             timestamp=float(out["timestamp"]),
             source="sensor",
@@ -155,8 +289,15 @@ def observe_patient(patient_id: str, ecg, ppg, fs: float, *,
             fs=float(fs),
         ))
     store.put_observation(patient_id, out)
-    if state is not None:
-        refresh_analysis(patient_id, state)
+    try:
+        auto = auto_fuse_observation(patient_id, out)
+        out["fusion_mode"] = auto["fusion_mode"]
+        out["pressures"] = auto["pressures"]
+        out["hr_bpm"] = auto["hr_bpm"]
+        out["plausible"] = auto["plausible"]
+    except (ValueError, ObservationError, KeyError, TypeError):
+        # Never block sensor ingestion if downstream fusion encounters degenerate inputs
+        pass
     return out
 
 
