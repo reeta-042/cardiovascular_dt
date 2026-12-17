@@ -98,9 +98,13 @@ def edge_snapshot(patient_id: str,
             "twin_state": {},
             "report": {},
         }
+    from twin.edge_snapshot import save_snapshot
+    from twin.state_schema import State
     return {
         "patient_id": patient_id,
-        "snapshot_version": getattr(state, "timestamp", None),
+        # Advisory version in seconds for the existing 32-bit sync field.
+        "snapshot_version": int((state or {}).get("last_updated", 0)),
+        "snapshot": save_snapshot(State.from_dict(state)) if state else None,
         "twin_state": state,
         "report": report,
     }
@@ -121,14 +125,14 @@ async def patient_edge_sync(patient_id: str, request: Request,
                          "edge sync needs one or more 'files' parts", 422)
     digest = hashlib.sha256()
     results = []
-    for index, file in enumerate(files):
+    for file in files:
         data = await file.read()
         digest.update(data)
         meta = {
             "patient_id": patient_id,
             "device_id": None,
-            "idempotency_key": f"{patient_id}:edge-sync:{index}:"
-                               f"{getattr(file, 'filename', '')}",
+            "offline": True,
+            "idempotency_key": "ctb1:" + hashlib.sha256(data).hexdigest(),
         }
         try:
             row, _, duplicate = _process_packet(data, meta, principal)
@@ -137,6 +141,8 @@ async def patient_edge_sync(patient_id: str, request: Request,
                 "status": "accepted",
                 "duplicate": duplicate,
                 "upload_id": row["upload_id"],
+                "processing_status": row["status"],
+                "packet_sha256": row["packet_sha256"],
             })
         except StageError as exc:
             results.append({

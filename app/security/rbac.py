@@ -7,7 +7,7 @@ from typing import Iterable, Optional
 
 from app.db import session_scope
 from app.errors import StageError
-from app.persistence_models import PatientAccessGrantRow, PatientRow
+from app.persistence_models import AuditEntryRow, PatientAccessGrantRow, PatientRow
 from app.security.principal import Principal
 
 HOSPITAL_ADMIN = "hospital_admin"
@@ -63,6 +63,22 @@ def _patient_row(patient_id: str) -> PatientRow:
                              "patient not found", 404)
         session.expunge(row)
         return row
+
+
+def has_active_consent(patient: PatientRow) -> bool:
+    """Use both the current status and the latest recorded consent expiry."""
+    if patient.consent_status != "granted":
+        return False
+    with session_scope() as session:
+        event = session.query(AuditEntryRow).filter_by(
+            patient_id=patient.patient_id, kind="consent_update"
+        ).order_by(AuditEntryRow.id.desc()).first()
+        if event is None:
+            return True  # Status was set on registration.
+        terms = event.payload or {}
+        until = terms.get("expires_at")
+        return (terms.get("consent_status") == "granted"
+                and (until is None or until > time.time()))
 
 
 def _has_active_grant(user_id: str, patient_id: str, scope: str) -> bool:

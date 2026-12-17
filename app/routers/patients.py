@@ -2,12 +2,19 @@
 
 from __future__ import annotations
 
+import hashlib
 import re
+import time
 
 from fastapi import APIRouter, Depends, Query
 from fastapi.responses import Response
+from sqlalchemy import select
 
+from app.db import session_scope
+from app.errors import StageError
+from app.persistence_models import AuditEntryRow
 from app.security.principal import Principal, get_principal
+from app.security.rbac import has_active_consent, CLINICIAN, HOSPITAL_ADMIN, require_hospital_access, require_patient_access
 from app.services import dossier, tenants, uploads
 from app.tenant_models import (
     AccessGrantCreate,
@@ -117,27 +124,73 @@ def reports(patient_id: str,
 
 @router.get("/{patient_id}/cardiologist-dossier")
 def cardiologist_dossier(patient_id: str,
-                         ai: bool = Query(default=True),
+                         ai: bool = Query(default=False, deprecated=True),
                          principal: Principal = Depends(get_principal)):
     return dossier.build_cardiologist_dossier(principal, patient_id, use_ai=ai)
 
 
 @router.get("/{patient_id}/cardiologist-dossier/pdf")
 def cardiologist_dossier_pdf(patient_id: str,
-                             ai: bool = Query(default=True),
+                             ai: bool = Query(default=False, deprecated=True),
                              principal: Principal = Depends(get_principal)):
     from app.services.dossier_pdf import render_cardiologist_dossier_pdf
 
     data = dossier.build_cardiologist_dossier(principal, patient_id, use_ai=ai)
     pdf_bytes = render_cardiologist_dossier_pdf(data)
+    # Rendering is an export attempt, never evidence of receipt or review.
+    digest = hashlib.sha256(pdf_bytes).hexdigest()
+    with session_scope() as session:
+        session.add(AuditEntryRow(
+            patient_id=patient_id, hospital_id=data["hospital_id"], timestamp=time.time(),
+            actor_user_id=principal.user_id if principal.is_user else None,
+            kind="dossier_pdf_rendered", action="dossier_pdf_rendered",
+            resource=f"dossier:{digest}",
+            payload={"sha256": digest, "version": data["dossier_version"],
+                     "assigned_doctor_id": data["assigned_doctor"]["doctor_id"],
+                     "state_timestamp": data["hemodynamics"]["last_updated"]}))
+
     safe_id = re.sub(r"[^A-Za-z0-9_.-]+", "_", patient_id)[:64] or "patient"
     return Response(
         content=pdf_bytes,
         media_type="application/pdf",
         headers={
             "Content-Disposition": f'inline; filename="cardiosynx_consult_{safe_id}.pdf"',
+            "Cache-Control": "private, no-store",
+            "X-Content-SHA256": digest,
         },
     )
+
+
+@router.post("/{patient_id}/cardiologist-dossier/pdf/{digest}/acknowledge")
+def acknowledge_pdf(patient_id: str, digest: str,
+                    principal: Principal = Depends(get_principal)):
+    """Record explicit receipt of the exact document by the assigned portal user."""
+    patient = require_patient_access(principal, patient_id, scope="read")
+    require_hospital_access(principal, patient.hospital_id, allowed_roles={CLINICIAN, HOSPITAL_ADMIN})
+    if (not principal.is_user or patient.assigned_doctor_id != principal.user_id
+            or not has_active_consent(patient)):
+        raise StageError("dossier", "forbidden", "Check clinician assignment and consent.", 403)
+    if not re.fullmatch("[0-9a-f]{64}", digest):
+        raise StageError("dossier", "invalid_digest", "Expected SHA-256.", 422)
+    resource = f"dossier:{digest}"
+    with session_scope() as session:
+        events = select(AuditEntryRow).where(
+            AuditEntryRow.patient_id == patient_id,
+            AuditEntryRow.hospital_id == patient.hospital_id,
+            AuditEntryRow.actor_user_id == principal.user_id,
+            AuditEntryRow.resource == resource,
+        ).order_by(AuditEntryRow.id.desc())
+        rendered = session.scalar(events.where(AuditEntryRow.kind == "dossier_pdf_rendered"))
+        if not rendered or rendered.payload.get("assigned_doctor_id") != principal.user_id:
+            raise StageError("dossier", "export_not_found", "Open the assigned document first.", 404)
+        receipt = session.scalar(events.where(AuditEntryRow.kind == "dossier_pdf_acknowledged"))
+        if not receipt:
+            receipt = AuditEntryRow(
+                patient_id=patient_id, hospital_id=patient.hospital_id, timestamp=time.time(),
+                actor_user_id=principal.user_id, kind="dossier_pdf_acknowledged",
+                action="dossier_pdf_acknowledged", resource=resource, payload=dict(rendered.payload))
+            session.add(receipt)
+        return {"status": "acknowledged", "sha256": digest, "timestamp": receipt.timestamp}
 
 
 @router.get("/{patient_id}/audit")

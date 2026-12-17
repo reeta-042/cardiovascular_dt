@@ -10,6 +10,7 @@ from app.assistant_models import (
     AssistantMessageRequest,
     AssistantMessageResponse,
     ChartResponse,
+    InterviewRequest,
     ScenarioPromoteRequest,
     ScenarioPromoteResponse,
     ScenarioResponse,
@@ -25,7 +26,23 @@ router = APIRouter(tags=["assistant"])
 @router.post("/assistant/messages", response_model=AssistantMessageResponse)
 def assistant_message(payload: AssistantMessageRequest,
                       principal: Principal = Depends(get_principal)):
-    return assistant.message(principal, payload.patient_id, payload.text)
+    return assistant.message(principal, payload.patient_id, payload.text,
+                             use_language_parser=payload.use_language_parser,
+                             include_explanation=payload.include_explanation)
+
+
+@router.post("/patients/{patient_id}/assistant/check-in")
+def check_in(patient_id: str, payload: InterviewRequest,
+             principal: Principal = Depends(get_principal)):
+    from agents.dialogue import interview
+    from app.security.rbac import require_patient_access
+    from app.services.care import care_for
+
+    require_patient_access(principal, patient_id, scope="read")
+    plan = care_for(patient_id)
+    return interview(payload.topic, payload.answers.model_dump(exclude_none=True),
+                     age=payload.age, skipped=payload.skipped, review=plan["review"],
+                     restrictions=plan["recorded_restrictions"])
 
 
 @router.post("/assistant/actions/validate",
@@ -41,7 +58,9 @@ def validate_action(payload: ActionValidateRequest,
 def what_if(patient_id: str, payload: WhatIfRequest,
             principal: Principal = Depends(get_principal)):
     return assistant.what_if(principal, patient_id,
-                             [item.model_dump() for item in payload.changes])
+                             [item.model_dump() for item in payload.changes],
+                             combine_with_previous=payload.combine_with_previous,
+                             baseline_scenario_id=payload.baseline_scenario_id)
 
 
 @router.get("/patients/{patient_id}/what-if/promoted",

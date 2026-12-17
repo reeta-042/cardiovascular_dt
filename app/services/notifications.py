@@ -33,9 +33,7 @@ from app.persistence_models import (
 from app.security.principal import Principal
 from app.security.rbac import STAFF_ROLES, require_patient_access
 from app.services.identity import ensure_identity_schema
-from app.store import store
 from deployment.config import settings
-from physiology.numerical_windkessel import pressure_dict
 
 logger = logging.getLogger("cardiotwin.notifications")
 
@@ -297,17 +295,10 @@ def _default_status_message(
 ) -> str:
     clinic = hospital_name or "your clinic"
     greeting = f"Hello {patient_name.split()[0]}, " if patient_name and patient_name.strip() else "Hello, "
-    twin = store.get_twin_state(patient_id)
-    vital_part = "your recent heart check has been recorded."
-    if twin and twin.get("theta_mean") and len(twin["theta_mean"]) >= 4:
-        th = [float(x) for x in twin["theta_mean"][:4]]
-        p = pressure_dict(th[0], th[1], th[2], th[3])
-        vital_part = (
-            f"your latest CardioSynx check shows BP ~{p['SBP']:.0f}/{p['DBP']:.0f} mmHg "
-            f"and pulse {th[2]:.0f} bpm."
-        )
+    vital_part = ("your recent check was recorded. Ask the clinic to confirm "
+                  "your blood pressure in mmHg with an upper-arm cuff.")
     visit_part = f" Next checkup: {_fmt_visit_time(next_visit_ts)}." if next_visit_ts else ""
-    return f"{greeting}{vital_part}{visit_part} Visit {clinic} if you feel dizzy or have chest pain."[:300]
+    return f"{greeting}{vital_part}{visit_part} Contact {clinic} for follow-up. Seek emergency care for chest pain."[:300]
 
 
 def _reminder_message(

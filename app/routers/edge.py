@@ -41,7 +41,7 @@ async def sync(
         request: Request,
         x_device_id: str = Header(...),
         x_device_credential: str = Header(...),
-        idempotency_key: str = Header(default="")):
+    ):
     principal, device = _device_principal(x_device_id, x_device_credential)
     content_type = request.headers.get("content-type", "")
     if not content_type.startswith("multipart/form-data"):
@@ -55,21 +55,21 @@ async def sync(
     raw_snapshot = form.get("snapshot_version")
     try:
         snapshot_version = int(raw_snapshot) if raw_snapshot else None
+        if snapshot_version is not None and not 0 <= snapshot_version <= 2_147_483_647:
+            raise ValueError
     except (TypeError, ValueError):
         raise StageError("edge", "invalid_snapshot_version",
                          "snapshot_version must be an integer", 422) from None
     digest = hashlib.sha256()
     results = []
-    for index, file in enumerate(files):
+    for file in files:
         data = await file.read()
         digest.update(data)
         meta = {
             "patient_id": device["patient_id"],
             "device_id": device["device_id"],
-            "idempotency_key": (f"{idempotency_key}:{index}"
-                                if idempotency_key
-                                else f"{device['device_id']}:{index}:"
-                                     f"{getattr(file, 'filename', '')}"),
+            "offline": True,
+            "idempotency_key": "ctb1:" + hashlib.sha256(data).hexdigest(),
         }
         try:
             row, _, duplicate = _process_packet(data, meta, principal)
@@ -78,6 +78,8 @@ async def sync(
                 "status": "accepted",
                 "duplicate": duplicate,
                 "upload_id": row["upload_id"],
+                "processing_status": row["status"],
+                "packet_sha256": row["packet_sha256"],
             })
         except StageError as exc:
             results.append({

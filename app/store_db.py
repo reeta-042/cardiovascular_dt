@@ -232,7 +232,8 @@ class DatabasePatientStore:
             if patient is None:
                 return None
             observations = patient.observations or []
-            return copy.deepcopy(observations[-1]) if observations else None
+            latest = next((row for row in reversed(observations) if not row.get("historical")), None)
+            return copy.deepcopy(latest)
 
     def get_observation(self, patient_id: str,
                         observation_id: str) -> Optional[Dict[str, Any]]:

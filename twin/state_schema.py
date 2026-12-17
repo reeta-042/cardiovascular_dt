@@ -71,6 +71,7 @@ MIN_WINDOW_SECONDS = 1.0
 
 # Event type strings (the JSON `event_type` field).
 EVENT_SENSOR_WINDOW = "sensor_window"
+EVENT_SENSOR_ESTIMATE = "sensor_estimate"
 EVENT_CUFF = "cuff_event"
 EVENT_MEDICATION = "medication_event"
 EVENT_EHR_UPDATE = "ehr_update"
@@ -512,6 +513,33 @@ class Event:
 
 
 @dataclass(eq=False)
+class SensorEstimateEvent(Event):
+    """The accepted sensor likelihood before adding any EHR information."""
+
+    event_type: ClassVar[str] = EVENT_SENSOR_ESTIMATE
+    theta_mean: Any = None
+    theta_cov: Any = None
+
+    def validate(self) -> None:
+        self.theta_mean = _validate_theta_mean(self.theta_mean)
+        self.theta_cov = _validate_cov(self.theta_cov)
+        if not self.session_id or not _validate_unit_interval(
+                self.quality.get("feature_quality", 0), "feature_quality"):
+            raise ValueError("sensor estimate requires observation ID and positive quality")
+
+    def payload_to_dict(self) -> Dict[str, Any]:
+        return {"theta_mean": self.theta_mean.tolist(), "theta_cov": self.theta_cov.tolist()}
+
+    @classmethod
+    def from_envelope(cls, data):
+        payload = data["payload"]
+        return cls(patient_id=data["patient_id"], timestamp=data["timestamp"],
+                   source=data["source"], session_id=data["session_id"],
+                   schema_version=data["schema_version"], quality=data["quality"],
+                   theta_mean=payload["theta_mean"], theta_cov=payload["theta_cov"])
+
+
+@dataclass(eq=False)
 class SensorWindowEvent(Event):
     """A synchronized ECG+PPG segment (Layer 2 input).
 
@@ -753,6 +781,7 @@ class EHRUpdateEvent(Event):
 # registry + envelope dispatch
 # --------------------------------------------------------------------------
 EVENT_CLASSES: Dict[str, Type[Event]] = {
+    EVENT_SENSOR_ESTIMATE: SensorEstimateEvent,
     EVENT_SENSOR_WINDOW: SensorWindowEvent,
     EVENT_CUFF: CuffEvent,
     EVENT_MEDICATION: MedicationEvent,

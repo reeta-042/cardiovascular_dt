@@ -39,7 +39,6 @@ import numpy as np
 
 from sensor.feature_extraction import (
     FEATURE_NAMES,
-    extract_features_one,
     extract_features_with_quality,
 )
 from twin.state_schema import MIN_WINDOW_SECONDS
@@ -370,12 +369,16 @@ def observe_details(ecg: np.ndarray, ppg: np.ndarray, fs: float = DEFAULT_FS
             f"window too short: {ecg.size} samples < {min_samples}")
     if not (np.all(np.isfinite(ecg)) and np.all(np.isfinite(ppg))):
         raise ObservationError("ecg/ppg contain NaN/Inf")
+    if np.ptp(ecg) == 0 or np.ptp(ppg) == 0:
+        raise ObservationError("Flat ECG or PPG. Check contact and repeat the recording.")
 
     try:
         features, info = extract_features_with_quality(ecg, ppg, fs=float(fs))
     except Exception as exc:  # feature extraction is best-effort
         raise ObservationError(f"feature extraction failed: {exc}") from exc
 
+    if info["hr_fallback"] or info["ptt_fallback"] or not info["quality"] > 0:
+        raise ObservationError("Insufficient paired beats. Check contact and repeat the recording.")
     theta = features_to_theta(features)
     cov = observation_covariance(float(info["quality"]))
     return theta, cov, info

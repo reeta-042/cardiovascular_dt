@@ -10,7 +10,8 @@ import numpy as np
 
 from app.errors import StageError
 from app.store import store
-from fusion.bayesian_fusion import fuse
+from ehr.prior_builder import build_ehr_prior, PriorBuildError
+from fusion.bayesian_fusion import MIN_QUALITY, fuse
 from physiology.numerical_windkessel import is_plausible, pressure_dict
 from sensor.feature_extraction import FEATURE_NAMES, extract_features_one
 from twin.analysis_layer import build_report
@@ -20,7 +21,7 @@ from twin.sensor_observation import (
     features_and_prior_to_theta,
     observe,
 )
-from twin.state_schema import Prior, SensorWindowEvent, State
+from twin.state_schema import Prior, SensorEstimateEvent, State
 
 
 def latest_validated_record(
@@ -46,6 +47,8 @@ def auto_fuse_observation(
     record: Optional[Dict[str, Any]] = None,
     model: str = "cardiosynx",
     timestamp: Optional[float] = None,
+    use_cached_prior: bool = True,
+    skipped_reason: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Run canonical fusion (cardiosynx v2b + Bayesian covariance, or sensor_only),
     solve exact Windkessel pressures, and persist latest fusion + analysis report.
@@ -53,12 +56,32 @@ def auto_fuse_observation(
     Leaves the event-sourced twin_state untouched so replay_twin_state() stays exact.
     """
     now = float(timestamp if timestamp is not None else observation.get("timestamp") or time.time())
-    prior = prior if prior is not None else store.get_prior(patient_id)
-    record = (
-        record
-        if record is not None
-        else latest_validated_record(patient_id, (prior or {}).get("record_id"))
-    )
+    if not MIN_QUALITY <= float(observation["quality"]) <= 1:
+        raise StageError("sensor", "insufficient_quality",
+                         "Check sensor contact and repeat the recording.", 422)
+    if prior is None and use_cached_prior:
+        prior = store.get_prior(patient_id)
+    capture = (observation.get("capture_start_us") or 0) / 1e6
+    if capture:
+        now = capture
+        if prior is not None and not 0 < (prior.get("timestamp") or 0) < capture:
+            prior, record, skipped_reason = None, None, "no_earlier_anchor"
+        elif prior and prior.get("record_id"):
+            anchor = store.get_record(prior["record_id"])
+            if anchor and (anchor["patient_id"] != patient_id
+                           or not 0 < anchor["measurement_timestamp"] < capture):
+                prior, record, skipped_reason = None, None, "no_earlier_anchor"
+            elif anchor:
+                try:
+                    prior = build_ehr_prior(anchor, as_of=capture).to_dict()
+                except PriorBuildError:
+                    prior, skipped_reason = None, "prior_blocked"
+    if prior is not None and float(prior["quality"]) < MIN_QUALITY:
+        prior, skipped_reason = None, "insufficient_prior_quality"
+    if prior and record is None:
+        record = latest_validated_record(patient_id, prior.get("record_id"))
+    if capture and record and record.get("measurement_timestamp", 0) >= capture:
+        record = None
 
     if prior is None:
         fused: Dict[str, Any] = {
@@ -72,6 +95,8 @@ def auto_fuse_observation(
             },
             "notes": ["sensor_only"],
         }
+        if skipped_reason:
+            fused["provenance"]["ehr_prior_skipped"] = skipped_reason
         model_version = "cardiosynx_sensor.ckpt"
         prior_obj = None
     else:
@@ -83,7 +108,10 @@ def auto_fuse_observation(
             np.asarray(observation["theta_cov"], dtype=np.float64),
             float(observation["quality"]),
             provenance={
+                "mode": "bayesian",
                 "prior_version": prior.get("version"),
+                "prior_record_id": prior.get("record_id"),
+                "prior_timestamp": prior.get("timestamp"),
                 "prior_source": prior.get("source"),
                 "sensor_source": observation.get("source"),
             },
@@ -106,7 +134,7 @@ def auto_fuse_observation(
             }
             fused.setdefault("notes", []).append(
                 "CardioSynx predicted theta from ECG/PPG features and the "
-                "EHR prior; Bayesian covariance is retained for uncertainty."
+                "EHR prior; Bayesian covariance is an uncalibrated proxy."
             )
             model_version = "cardiosynx.ckpt"
         prior_obj = Prior(
@@ -139,13 +167,20 @@ def auto_fuse_observation(
         rule_derived=(record or {}).get("ehr_derived") or {},
         static=(record or {}).get("static") or {},
     )
+    fused["provenance"]["observation_id"] = observation.get("observation_id")
+    fused["provenance"]["capture_start_us"] = observation.get("capture_start_us")
     fusion_out = dict(fused)
     fusion_out["pressures"] = pressures
     fusion_out["plausible"] = plausible
     fusion_out["patient_id"] = patient_id
     fusion_out["timestamp"] = now
-    store.put_fusion(patient_id, fusion_out)
-    store.put_report(patient_id, bundle["report"])
+    current = store.get_twin_state(patient_id)
+    historical = bool(current and now < current["last_updated"])
+    fusion_out["provenance"]["historical"] = historical
+    bundle["report"]["estimate_provenance"] = dict(fusion_out["provenance"])
+    if not historical:
+        store.put_fusion(patient_id, fusion_out)
+        store.put_report(patient_id, bundle["report"])
     return {
         "fusion": fusion_out,
         "pressures": pressures,
@@ -161,7 +196,8 @@ def analysis_bundle(patient_id: str, state: State,
                     static: Optional[Dict[str, Any]] = None
                     ) -> Dict[str, Any]:
     report = build_report(state, rule_derived=rule_derived, static=static)
-    prognosis = assess_prognosis(store.get_twin_events(patient_id))
+    prognosis = assess_prognosis(e for e in store.get_twin_events(patient_id)
+                                 if e.timestamp <= state.last_updated)
     return {
         "report": report,
         "twin_state": state.to_dict(),
@@ -277,27 +313,33 @@ def observe_patient(patient_id: str, ecg, ppg, fs: float, *,
         "timestamp": time.time(),
         "source": "sensor",
     }
-    if (store.get_twin_state(patient_id) is not None
-            or store.get_prior(patient_id) is not None):
-        store.apply_twin_event(SensorWindowEvent(
-            patient_id=patient_id,
-            timestamp=float(out["timestamp"]),
-            source="sensor",
+    capture = (out["capture_start_us"] or 0) / 1e6 or out["timestamp"]
+    if capture > out["timestamp"]:
+        raise StageError("sensor", "future_capture", "Check the device clock and repeat.", 422)
+    if quality < MIN_QUALITY:
+        raise StageError("sensor", "insufficient_quality",
+                         "Check sensor contact and repeat the recording.", 422)
+    # Store the sensor likelihood exactly once, before conditioning on the
+    # record. The event log can replay it without the original model or strip.
+    current = store.get_twin_state(patient_id)
+    out["historical"] = bool(current and capture < current["last_updated"])
+    if not out["historical"]:
+        store.apply_twin_event(SensorEstimateEvent(
+            patient_id=patient_id, timestamp=capture,
+            session_id=observation_id, source="cardiosynx_sensor.ckpt",
             quality={"feature_quality": float(quality)},
-            ecg=ecg_array,
-            ppg=ppg_array,
-            fs=float(fs),
+            theta_mean=theta, theta_cov=cov,
         ))
-    store.put_observation(patient_id, out)
     try:
         auto = auto_fuse_observation(patient_id, out)
-        out["fusion_mode"] = auto["fusion_mode"]
-        out["pressures"] = auto["pressures"]
-        out["hr_bpm"] = auto["hr_bpm"]
-        out["plausible"] = auto["plausible"]
+        out.update({key: auto[key] for key in
+                    ("fusion_mode", "pressures", "hr_bpm", "plausible")})
+        out["visit_theta"] = auto["fusion"]["mean"]
+        out["prior_record_id"] = auto["fusion"]["provenance"].get("prior_record_id")
+        out["estimate_provenance"] = auto["fusion"]["provenance"]
     except (ValueError, ObservationError, KeyError, TypeError):
-        # Never block sensor ingestion if downstream fusion encounters degenerate inputs
-        pass
+        out["processing_status"] = "fusion_failed"
+    store.put_observation(patient_id, out)
     return out
 
 

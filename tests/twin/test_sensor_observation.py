@@ -77,12 +77,25 @@ class TestCalibration(unittest.TestCase):
         again = calibrate()
         for axis in AXES:
             self.assertEqual(again[axis], self.var[axis])
-        self.assertEqual(calibrated_variances(), self.var)
+        from twin.sensor_observation import BACKBONE_WEIGHTS_PATH, _use_numpy_backend
+        if _use_numpy_backend(BACKBONE_WEIGHTS_PATH):
+            # The frozen reference comes from MindSpore. NumPy evaluates
+            # float32 tanh and matrix products using different kernels.
+            for axis in AXES:
+                np.testing.assert_allclose(calibrated_variances()[axis], self.var[axis],
+                                           rtol=2e-5, atol=0, err_msg=axis)
+        else:
+            self.assertEqual(calibrated_variances(), self.var)
 
     def test_runtime_variances_do_not_load_calibration_datasets(self):
+        from twin.sensor_observation import _DEPLOYED_VARIANCES
         with patch("twin.sensor_observation.np.load",
                    side_effect=AssertionError("runtime attempted to load data")):
-            self.assertEqual(calibrated_variances(), self.var)
+            runtime = calibrated_variances()
+            self.assertEqual(runtime, _DEPLOYED_VARIANCES)
+            runtime["HR"] = 0
+            self.assertEqual(calibrated_variances(), _DEPLOYED_VARIANCES)
+            self.assertGreater(calibrated_variances()["HR"], 0)
 
     def test_hr_variance_comes_from_the_real_split(self):
         """Documented split of sources: HR = real validation residuals,

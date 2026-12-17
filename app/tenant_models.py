@@ -219,6 +219,9 @@ class PatientTriageItem(BaseModel):
     assigned_doctor_id: Optional[str] = None
     assigned_doctor_name: Optional[str] = None
     risk_category: str
+    reading_source: Optional[Literal["clinic_cuff", "research_estimate"]] = None
+    review: Optional[str] = None
+    next_action: Optional[str] = None
     has_emergency_alert: bool
     alert_reasons: List[str] = Field(default_factory=list)
     latest_sbp: Optional[float] = None

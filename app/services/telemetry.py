@@ -9,11 +9,7 @@ from typing import Any, Dict, List, Optional, Set
 
 import numpy as np
 from fastapi import WebSocket
-from sqlalchemy import select
 
-from app.db import session_scope
-from app.errors import StageError
-from app.persistence_models import PatientRow
 from app.security.principal import Principal
 from app.security.rbac import require_patient_access
 from app.store import store
@@ -112,7 +108,7 @@ def get_patient_trends(principal: Principal, patient_id: str,
     filtered: List[Dict[str, Any]] = []
     for obs in observations:
         ts = float(obs.get("timestamp") or 0.0)
-        if ts <= 0.0 and obs.get("capture_start_us"):
+        if obs.get("capture_start_us"):
             ts = float(obs["capture_start_us"]) / 1_000_000.0
         if ts >= cutoff:
             filtered.append(obs)
@@ -138,7 +134,7 @@ def get_patient_trends(principal: Principal, patient_id: str,
 
     for obs in filtered:
         ts = float(obs.get("timestamp") or 0.0)
-        if ts <= 0.0 and obs.get("capture_start_us"):
+        if obs.get("capture_start_us"):
             ts = float(obs["capture_start_us"]) / 1_000_000.0
 
         time_struct = time.gmtime(ts)
@@ -154,10 +150,9 @@ def get_patient_trends(principal: Principal, patient_id: str,
             timestamps[bucket_key] = bucket_ts
 
         # Extract or simulate pressures from theta
-        theta = obs.get("theta_mean")
+        theta = obs.get("visit_theta") or obs.get("theta_mean")
         if theta and len(theta) >= 4:
-            pressures = pressure_dict(float(theta[0]), float(theta[1]),
-                                      float(theta[2]), float(theta[3]))
+            pressures = obs.get("pressures") or pressure_dict(*map(float, theta[:4]))
             buckets[bucket_key]["sbp"].append(pressures["SBP"])
             buckets[bucket_key]["dbp"].append(pressures["DBP"])
             buckets[bucket_key]["map"].append(pressures["MAP"])
@@ -241,7 +236,7 @@ def _iso_utc(ts: float) -> str:
 
 
 def _record_ts(rec: Dict[str, Any]) -> float:
-    for key in ("timestamp", "recorded_at", "created_at"):
+    for key in ("measurement_timestamp", "timestamp", "recorded_at", "created_at"):
         val = rec.get(key)
         if isinstance(val, (int, float)) and val > 0:
             return float(val)
@@ -277,13 +272,13 @@ def get_patient_timeline(principal: Principal, patient_id: str, *,
         if not isinstance(obs, dict):
             continue
         ts = float(obs.get("timestamp") or 0.0)
-        if ts <= 0.0 and obs.get("capture_start_us"):
+        if obs.get("capture_start_us"):
             ts = float(obs["capture_start_us"]) / 1_000_000.0
         features = obs.get("features") if isinstance(obs.get("features"), dict) else {}
         ptt = _num(features.get("PTT_ms"))
         if ptt is None:
             ptt = _num(features.get("ptt_mean"))
-        theta = obs.get("theta_mean")
+        theta = obs.get("visit_theta") or obs.get("theta_mean")
         sbp = _num(obs.get("sbp"))
         dbp = _num(obs.get("dbp"))
         map_v = None
@@ -315,6 +310,8 @@ def get_patient_timeline(principal: Principal, patient_id: str, *,
             "timestamp": ts,
             "timestamp_iso": _iso_utc(ts),
             "entry_id": obs.get("observation_id"),
+            "fusion_mode": obs.get("fusion_mode"),
+            "measurement_type": "research_estimate",
             "source": str(obs.get("source") or "sensor"),
             "sbp": _round(sbp, 1),
             "dbp": _round(dbp, 1),
@@ -325,7 +322,7 @@ def get_patient_timeline(principal: Principal, patient_id: str, *,
             "c": _round(c_v, 3),
             "ptt_ms": _round(ptt, 1),
             "ecg_ppg_available": has_strip,
-            "bp_category": bp_category(sbp, dbp) if (sbp is not None and dbp is not None) else None,
+            "bp_category": "Unconfirmed estimate",
         })
 
     for rec in store.list_records(patient_id, limit=cap):

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import time
 import unittest
 import uuid
 from unittest.mock import patch
@@ -64,7 +65,7 @@ class ApiTests(unittest.TestCase):
         return encode_packet(
             ecg, ppg,
             packet_id=str(uuid.uuid4()), patient_id=patient_id,
-            device_id=DEVICE_ID, capture_start_us=1_700_000_000_000_000,
+            device_id=DEVICE_ID, capture_start_us=time.time_ns() // 1000,
             sample_rate_hz=fs, flags=flags)
 
     def _record(self, patient_id=PATIENT, **overrides):
@@ -80,8 +81,14 @@ class ApiTests(unittest.TestCase):
         body = r.json()
         self.assertEqual(body["status"], "ok")
         self.assertTrue(body["components"]["numpy"]["ok"])
-        self.assertTrue(body["components"]["tesseract_binary"]["ok"])
-        self.assertTrue(body["artifacts"]["sensor_backbone"]["present"])
+        if settings.slim_mode:
+            self.assertEqual(body["mode"], "slim_numpy")
+            self.assertFalse(body["components"]["tesseract_binary"]["required"])
+            for name in ("sensor_weights", "cardiosynx_weights", "feature_stats"):
+                self.assertTrue(body["artifacts"][name]["ok"])
+        else:
+            self.assertTrue(body["components"]["tesseract_binary"]["ok"])
+            self.assertTrue(body["artifacts"]["sensor_backbone"]["present"])
         self.assertIn("validation_status", body)
         self.assertEqual(body["validation_status"], {"deterministic": "True"})
 

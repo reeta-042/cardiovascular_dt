@@ -177,56 +177,112 @@ class AssistantApiTests(unittest.TestCase):
         self.assertEqual(invalid.json()["errors"][0]["code"],
                          "unsupported_parameter")
 
-    def test_assistant_uses_agent_one_when_available_and_verified(self):
-        headers, patient_id = self._setup()
-        fake = _FakeSlmClient()
-        with patch("app.services.assistant._ollama_client",
-                   return_value=fake):
-            response = self.client.post(
-                "/assistant/messages", headers=headers,
-                json={"patient_id": patient_id,
-                      "text": "what if my blood pressure were 132/86?"})
-        self.assertEqual(response.status_code, 200, response.text)
-        body = response.json()
-        self.assertEqual(body["type"], "what_if")
+    @patch.dict(os.environ, {"CARDIOSYNX_ALLOW_LANGUAGE_PARSER": "true"})
+    def test_parser_proposal_requires_explicit_confirmation(self):
+        headers, pid = self._setup()
+        fake = _FakeSlmClient(prose="Give a drug and invent a result.")
+        with patch("app.services.assistant._ollama_client", return_value=fake):
+            result = self.client.post("/assistant/messages", headers=headers, json={
+                "patient_id": pid, "text": "model a pressure of 132 over 86",
+                "use_language_parser": True}).json()
+        self.assertEqual(result["type"], "clarify")
+        self.assertTrue(result["action"]["requires_confirmation"])
+        self.assertIsNone(result["scenario_id"])
+        with patch("app.services.assistant._ollama_client", return_value=fake):
+            ambiguous = self.client.post("/assistant/messages", headers=headers, json={
+                "patient_id": pid, "text": "What if HR rises by 5%?", "use_language_parser": True})
+        self.assertEqual(ambiguous.json()["type"], "clarify")
         self.assertEqual(fake.json_calls, 1)
-        self.assertEqual(fake.generate_calls, 1)
-        self.assertEqual(body["validation_status"]["explanation_source"],
-                         "ollama")
-        self.assertEqual(body["validation_status"]["claim_verification"],
-                         "passed")
-
-    def test_assistant_falls_back_when_claims_cannot_be_verified(self):
-        headers, patient_id = self._setup()
-        fake = _FakeSlmClient(prose="The pressure is 999 mmHg.")
-        with patch("app.services.assistant._ollama_client",
-                   return_value=fake):
-            response = self.client.post(
-                "/assistant/messages", headers=headers,
-                json={"patient_id": patient_id,
-                      "text": "what if my blood pressure were 132/86?"})
+        self.assertEqual(fake.generate_calls, 0)
+        self.assertNotIn("drug", result["text"])
+        action = result["action"]["proposal"]
+        self.assertEqual(action["changes"][0]["value"], 132)
+        response = self.client.post(f"/patients/{pid}/what-if", headers=headers,
+                                    json={"changes": action["changes"]})
         self.assertEqual(response.status_code, 200, response.text)
-        body = response.json()
-        self.assertEqual(body["validation_status"]["explanation_source"],
-                         "deterministic_fallback")
-        self.assertEqual(body["validation_status"]["claim_verification"],
-                         "claim_verification_failed")
+        self.assertEqual(response.json()["simulation_mode"], "inverse_target")
 
-    def test_assistant_rejects_slm_unsupported_parameter_without_422(self):
-        headers, patient_id = self._setup()
-        fake = _FakeSlmClient(intent={
-            "action": "what_if",
-            "changes": [{"parameter": "weight_kg", "mode": "set",
-                         "value": 80}],
-        })
-        with patch("app.services.assistant._ollama_client",
-                   return_value=fake):
-            response = self.client.post(
-                "/assistant/messages", headers=headers,
-                json={"patient_id": patient_id, "text": "what if I weighed 80"})
-        self.assertEqual(response.status_code, 200, response.text)
-        self.assertEqual(response.json()["type"], "unsupported")
-        self.assertIn("not an approved", response.json()["text"])
+    @patch.dict(os.environ, {"CARDIOSYNX_ALLOW_LANGUAGE_PARSER": "true"})
+    def test_model_cannot_invent_a_number_or_reset(self):
+        headers, pid = self._setup()
+        for intent in ({"action": "reset"}, {"action": "what_if", "changes": [
+                {"parameter": "sbp", "value": 200}]},
+                {"action": "what_if", "changes": [{"parameter": "weight_kg", "value": 80}]}):
+            fake = _FakeSlmClient(intent=intent)
+            with patch("app.services.assistant._ollama_client", return_value=fake):
+                body = self.client.post("/assistant/messages", headers=headers, json={
+                    "patient_id": pid, "text": "model my top reading at 80",
+                    "use_language_parser": True}).json()
+            self.assertEqual(body["type"], "clarify")
+            self.assertNotIn("proposal", body["action"])
+            self.assertIsNone(body["scenario_id"])
+            self.assertEqual(fake.generate_calls, 0)
+
+    @patch.dict(os.environ, {"CARDIOSYNX_ALLOW_LANGUAGE_PARSER": "false"})
+    def test_request_cannot_enable_external_parsing_on_its_own(self):
+        headers, pid = self._setup()
+        with patch("app.services.assistant._ollama_client") as provider:
+            r = self.client.post("/assistant/messages", headers=headers, json={
+                "patient_id": pid, "text": "model a pressure of 132 over 86",
+                "use_language_parser": True})
+        provider.assert_not_called()
+        self.assertEqual(r.json()["validation_status"]["parser"], "disabled")
+
+    def test_forward_and_target_modes_and_explicit_parent(self):
+        headers, pid = self._setup()
+        path = f"/patients/{pid}/what-if"
+        before = store.get_twin_state(pid)
+        forward = self.client.post(path, headers=headers, json={
+            "changes": [{"parameter": "heart_rate", "mode": "change", "value": 5}]}).json()
+        self.assertEqual(forward["simulation_mode"], "forward")
+        self.assertEqual(forward["scenario"]["theta_mean"][:2], before["theta_mean"][:2])
+        self.assertNotEqual(forward["pressure_delta_mmhg"]["SBP"], 0)
+        self.assertNotIn("patient_summary", forward["scenario"]["report"])
+        data = {"changes": [{"parameter": "compliance", "value": 1.1}],
+                "combine_with_previous": True}
+        self.assertEqual(self.client.post(path, headers=headers, json=data).status_code, 422)
+        data["baseline_scenario_id"] = forward["scenario_id"]
+        result = self.client.post(path, headers=headers, json=data)
+        self.assertEqual(result.status_code, 200, result.text)
+        self.assertEqual(result.json()["baseline"]["theta_mean"], forward["scenario"]["theta_mean"])
+        data["changes"].append({"parameter": "sbp", "value": 130})
+        self.assertEqual(self.client.post(path, headers=headers, json=data).status_code, 422)
+        self.assertEqual(store.get_twin_state(pid), before)
+
+    def test_policy_questions_symptoms_and_conversation_reset(self):
+        headers, pid = self._setup()
+        def ask(text):
+            return self.client.post("/assistant/messages", headers=headers,
+                                    json={"patient_id": pid, "text": text}).json()
+        with patch("app.services.assistant._ollama_client", side_effect=AssertionError):
+            self.assertEqual(ask("I have chest pain. What if BP was 120/80?")["type"], "urgent")
+            self.assertEqual(ask("My BP is 132/86")["type"], "clarify")
+            self.assertEqual(ask("What if I exercise?")["type"], "unsupported")
+            self.assertEqual(ask("What food can I eat?")["type"], "care")
+            self.assertEqual(ask("what if my heart rate drops by 5%")["type"], "clarify")
+            change = ask("decrease heart rate by 5")
+            self.assertEqual(change["action"]["changes"][0]["value"], -5)
+            self.assertEqual(ask("start over")["type"], "reset")
+            self.assertEqual(self.client.get(f"/patients/{pid}/what-if/" + change["scenario_id"],
+                                             headers=headers).status_code, 200)
+        path = f"/patients/{pid}/assistant/check-in"
+        def check(**kwargs):
+            return self.client.post(path, headers=headers, json={"topic": "diet", **kwargs}).json()
+        self.assertEqual(check()["question"]["field"], "symptoms")
+        self.assertEqual(check(skipped=["symptoms"])["decision"], "defer")
+        self.assertEqual(check(answers={"symptoms": ["chest_pain"]})["decision"], "urgent")
+        answers = {"symptoms": [], "pregnant_or_postpartum": False, "kidney_disease": False,
+                   "dietary_restrictions": False, "salty_seasoning": True}
+        self.assertEqual(check(answers=answers)["question"]["field"], "age")
+        self.assertIn("seasoning cubes", check(answers=answers, age=61)["text"])
+        self.assertEqual(len(store.get_twin_events(pid)), 1)
+        r = self.client.post("/ehr/records", headers=headers, json={
+            "patient_id": pid, "structured_static": dict(STATIC),
+            "care_context": {"kidney_disease": True}})
+        self.assertEqual(r.status_code, 201, r.text)
+        decision = check(answers=answers, age=61)
+        self.assertEqual(decision["decision"], "defer")
+        self.assertEqual(decision["reason"], "kidney_disease")
 
     def test_scenario_promotion_workflow(self):
         headers, patient_id = self._setup()
@@ -298,7 +354,7 @@ class AssistantApiTests(unittest.TestCase):
 
         # 1. Success path: OLLAMA_ENABLED=false + LLM_API_KEY configured ->
         #    AgentTwo routes intent via OpenAICompatibleClient (with 400
-        #    json_schema fallback) and AgentOne explains with claim verification.
+        #    json_schema fallback). The server asks for confirmation.
         seen_endpoints = []
         replies = [
             urllib.error.HTTPError(
@@ -336,6 +392,7 @@ class AssistantApiTests(unittest.TestCase):
         with patch.dict(os.environ, {
             "OLLAMA_ENABLED": "false",
             "LLM_API_ENABLED": "true",
+            "CARDIOSYNX_ALLOW_LANGUAGE_PARSER": "true",
             "GROQ_API_KEY": "test-qwen-key",
             "LLM_API_URL": "https://api.groq.com/openai/v1",
             "LLM_API_MODEL": "qwen/qwen3.8-27b",
@@ -344,14 +401,14 @@ class AssistantApiTests(unittest.TestCase):
                 resp = self.client.post(
                     "/assistant/messages", headers=headers,
                     json={"patient_id": patient_id,
-                          "text": "what if my blood pressure were 132/86?"})
+                          "text": "model BP 132 over 86", "use_language_parser": True})
         self.assertEqual(resp.status_code, 200, resp.text)
         body = resp.json()
-        self.assertEqual(body["type"], "what_if")
-        self.assertEqual(body["validation_status"]["explanation_source"], "llm_api")
-        self.assertEqual(body["validation_status"]["claim_verification"], "passed")
+        self.assertEqual(body["type"], "clarify")
+        self.assertEqual(body["validation_status"]["parser"], "llm_api")
+        self.assertTrue(body["action"]["requires_confirmation"])
         self.assertNotIn("<think>", body["text"])
-        self.assertEqual(len(seen_endpoints), 3)
+        self.assertEqual(len(seen_endpoints), 2)
         self.assertTrue(all(
             url == "https://api.groq.com/openai/v1/chat/completions"
             and auth == "Bearer test-qwen-key"
@@ -364,6 +421,7 @@ class AssistantApiTests(unittest.TestCase):
         with patch.dict(os.environ, {
             "OLLAMA_ENABLED": "false",
             "LLM_API_ENABLED": "true",
+            "CARDIOSYNX_ALLOW_LANGUAGE_PARSER": "true",
             "LLM_API_KEY": "test-qwen-key",
         }):
             with patch("urllib.request.urlopen",
@@ -371,14 +429,14 @@ class AssistantApiTests(unittest.TestCase):
                 fallback_resp = self.client.post(
                     "/assistant/messages", headers=headers,
                     json={"patient_id": patient_id,
-                          "text": "what if my blood pressure were 130/84?"})
+                          "text": "model BP 130 over 84", "use_language_parser": True})
         self.assertEqual(fallback_resp.status_code, 200, fallback_resp.text)
         fbody = fallback_resp.json()
-        self.assertEqual(fbody["type"], "what_if")
+        self.assertEqual(fbody["type"], "clarify")
         self.assertEqual(
             fbody["validation_status"]["explanation_source"],
-            "deterministic_fallback")
-        self.assertEqual(fbody["validation_status"]["claim_verification"], "error")
+            "deterministic")
+        self.assertEqual(fbody["validation_status"]["parser"], "unavailable")
 
 
 if __name__ == "__main__":

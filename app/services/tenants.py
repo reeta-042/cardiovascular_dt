@@ -506,11 +506,14 @@ def update_consent(principal: Principal, patient_id: str,
             "expires_at": fields.get("expires_at"),
             "updated_at": row.updated_at,
         }
-        hospital_id = row.hospital_id
-    _audit(principal, hospital_id=hospital_id, patient_id=patient_id,
-           action="consent_update", resource=f"patient:{patient_id}",
-           payload={key: value for key, value in fields.items()
-                    if value is not None})
+        # Commit status and expiry together so an interrupted request cannot
+        # grant access without recording the terms of the consent.
+        session.add(AuditEntryRow(
+            patient_id=patient_id, hospital_id=row.hospital_id, timestamp=row.updated_at,
+            actor_user_id=principal.user_id, kind="consent_update", action="consent_update",
+            resource=f"patient:{patient_id}",
+            payload={key: value for key, value in fields.items() if value is not None},
+        ))
     return out
 
 
@@ -554,10 +557,13 @@ def patient_reports(principal: Principal, patient_id: str) -> Dict[str, Any]:
     from app.security.rbac import require_patient_access
     from app.store import store
     from app.services import assistant
+    from app.services.care import care_for, with_care
     require_patient_access(principal, patient_id, scope="read")
     promoted = assistant.list_promoted_scenarios(principal, patient_id, for_patient=True)
+    plan = care_for(patient_id)
     return {
-        "report": sanitize(store.get_report(patient_id)),
+        "report": sanitize(with_care(store.get_report(patient_id), plan)),
+        "care_plan": sanitize(plan),
         "fusion": sanitize(store.get_fusion(patient_id)),
         "twin_state": sanitize(store.get_twin_state(patient_id)),
         "promoted_scenarios": sanitize(promoted),
@@ -960,7 +966,8 @@ def hospital_triage(principal: Principal, hospital_id: str, *,
                     limit: int = 50, offset: int = 0) -> Dict[str, Any]:
     require_hospital_access(principal, hospital_id, allowed_roles=STAFF_ROLES)
     ensure_identity_schema()
-    from ehr.clinical_scores import bp_category
+    from ehr.clinical_scores import bp_category, mean_arterial_pressure
+    from twin.care import care_plan, day
     from app.store import store
 
     now = _now()
@@ -995,37 +1002,35 @@ def hospital_triage(principal: Principal, hospital_id: str, *,
         }
 
         for p in all_patients:
+            # Use the same acquisition-time and source rules as the care view.
+            # A model-only chart can show an estimate but never a BP category.
+            records = list((p.records or {}).values()) or store.list_records(p.patient_id, limit=1000)
+            records = [r for r in records if isinstance(r, dict)
+                       and r.get("patient_id", p.patient_id) == p.patient_id]
+            plan = care_plan(records, [], now)
+            cuff = max((r for r in records if r.get("status") == "validated"
+                        and (r.get("care_context") or {}).get("bp_source") == "clinic_cuff"
+                        and isinstance(r.get("measurement_timestamp"), (int, float))
+                        and 0 < r["measurement_timestamp"] <= now),
+                       key=lambda r: r["measurement_timestamp"], default=None)
             report = p.last_report or store.get_report(p.patient_id) or {}
-            obs_list = p.observations or store.list_observations(p.patient_id, limit=1) or []
-            latest_obs = obs_list[-1] if obs_list else {}
-
-            sbp = None
-            dbp = None
-            hr = None
-            map_val = None
-            obs_time = None
-
-            if "pressure" in report and isinstance(report["pressure"], dict):
-                sbp = report["pressure"].get("SBP", {}).get("value")
-                dbp = report["pressure"].get("DBP", {}).get("value")
-                map_val = report["pressure"].get("MAP", {}).get("value")
-            if "theta" in report and isinstance(report["theta"], dict):
-                hr = report["theta"].get("HR", {}).get("value")
-            if "generated_from_timestamp" in report:
-                obs_time = report.get("generated_from_timestamp")
-
-            if sbp is None and "pressures" in latest_obs and isinstance(latest_obs["pressures"], dict):
-                sbp = latest_obs["pressures"].get("SBP")
-                dbp = latest_obs["pressures"].get("DBP")
-                map_val = latest_obs["pressures"].get("MAP")
-            if hr is None and "features" in latest_obs and isinstance(latest_obs["features"], dict):
-                hr = latest_obs["features"].get("heart_rate_bpm")
-            if obs_time is None and "measurement_timestamp" in latest_obs:
-                obs_time = latest_obs.get("measurement_timestamp")
-
             category = "Unknown"
-            if sbp is not None and dbp is not None:
-                category = bp_category(float(sbp), float(dbp))
+            source = None
+            sbp = dbp = hr = map_val = obs_time = None
+            if cuff:
+                values = cuff["static"]
+                sbp, dbp, hr = values["sbp"], values["dbp"], values.get("heart_rate")
+                obs_time = cuff["measurement_timestamp"]
+                source = "clinic_cuff"
+                category = bp_category(sbp, dbp)
+                map_val = mean_arterial_pressure(sbp, dbp)
+            elif report.get("pressure"):
+                pressure = report["pressure"]
+                sbp, dbp = (pressure.get(k, {}).get("value") for k in ("SBP", "DBP"))
+                map_val = pressure.get("MAP", {}).get("value")
+                hr = (report.get("theta") or {}).get("HR", {}).get("value")
+                obs_time = report.get("generated_from_timestamp")
+                source = "research_estimate"
 
             cat_lower = category.lower()
             if "crisis" in cat_lower:
@@ -1050,19 +1055,14 @@ def hospital_triage(principal: Principal, hospital_id: str, *,
             counts[cat_key] += 1
 
             alerts: List[str] = []
-            has_emergency = False
-
-            if sbp is not None and dbp is not None:
-                if sbp >= 180 or dbp >= 120:
-                    alerts.append(f"Hypertensive Crisis: Critical Blood Pressure ({int(sbp)}/{int(dbp)} mmHg)")
-                    has_emergency = True
-
-            if hr is not None:
-                if hr > 120:
-                    alerts.append(f"Tachycardia Alert: Elevated Heart Rate ({int(hr)} bpm)")
-                    has_emergency = True
-                elif hr < 45:
-                    alerts.append(f"Severe Bradycardia Alert: Low Heart Rate ({int(hr)} bpm)")
+            has_emergency = plan["review"] in ("emergency_symptoms", "urgent_cuff_review")
+            if has_emergency or plan["review"] == "low_cuff_review":
+                alerts.append(plan["next_action"])
+            if source == "research_estimate":
+                alerts.append("Unconfirmed estimate. Check with a validated cuff.")
+            if source == "clinic_cuff" and day(obs_time) == day(now) and hr is not None:
+                if hr > 120 or hr < 45:
+                    alerts.append(f"Review recorded heart rate ({int(hr)} bpm) with a clinician.")
                     has_emergency = True
 
             days_since = None
@@ -1090,6 +1090,9 @@ def hospital_triage(principal: Principal, hospital_id: str, *,
                 "assigned_doctor_id": p.assigned_doctor_id,
                 "assigned_doctor_name": doctor_names.get(p.assigned_doctor_id),
                 "risk_category": cat_label,
+                "reading_source": source,
+                "review": plan["review"],
+                "next_action": plan["next_action"],
                 "has_emergency_alert": has_emergency,
                 "alert_reasons": alerts,
                 "latest_sbp": float(sbp) if sbp is not None else None,

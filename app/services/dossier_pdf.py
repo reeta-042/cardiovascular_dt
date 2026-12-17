@@ -13,7 +13,6 @@ import time
 from typing import Any, Dict, List, Optional, Tuple
 
 from app.errors import StageError
-from twin.analysis_layer import REPORT_DISCLAIMER
 
 _REPLACEMENTS = {
     "\u2014": "-",
@@ -201,13 +200,11 @@ def render_cardiologist_dossier_pdf(dossier: Dict[str, Any]) -> bytes:
     doctor = dossier.get("assigned_doctor") or {}
     hemo = dossier.get("hemodynamics") or {}
     pressures = hemo.get("pressures") or {}
-    comp = dossier.get("vascular_compliance") or {}
     diurnal = dossier.get("diurnal_dynamics") or {}
     ptt = dossier.get("ptt_dynamics") or {}
     ehr = dossier.get("ehr_correlates") or {}
     demo = ehr.get("demographics") or {}
     renal = ehr.get("renal_markers") or {}
-    lipids = ehr.get("lipid_panel") or {}
     cds = dossier.get("clinical_decision_support") or {}
     promoted = dossier.get("promoted_scenarios") or []
     accepted_recs = dossier.get("accepted_recommendations") or []
@@ -226,7 +223,7 @@ def render_cardiologist_dossier_pdf(dossier: Dict[str, Any]) -> bytes:
     pdf.set_xy(margin, 16.5)
     pdf.set_font("Helvetica", "I", 7.3)
     pdf.set_text_color(74, 85, 104)
-    pdf.cell(95, 3.5, "Cardiovascular Digital Twin Specialist Consultation")
+    pdf.cell(95, 3.5, "Research estimate  /  Specialist review required")
 
     hosp_name = patient.get("hospital_name") or dossier.get("hospital_id") or "Referring Clinic"
     pdf.set_xy(margin + content_w - 78, 9.5)
@@ -251,7 +248,7 @@ def render_cardiologist_dossier_pdf(dossier: Dict[str, Any]) -> bytes:
     pdf.set_text_color(20, 28, 38)
     pdf.cell(
         content_w, 4.0,
-        "Synchronized Single-Lead ECG + Optical PPG Hemodynamic Assessment (MoBayes 2-Element Windkessel)",
+        "Recorded history and filtered Windkessel estimates  |  Clinical confirmation required",
     )
 
     # 3. 2-Column Patient / Referral Metadata Grid
@@ -275,7 +272,9 @@ def render_cardiologist_dossier_pdf(dossier: Dict[str, Any]) -> bytes:
     _draw_kv(pdf, margin, y, "DOB / AGE / SEX:", f"{dob_txt} | {age_txt} | {sex_txt}", col_w)
     _draw_kv(pdf, right_x, y, "DATE OF STUDY:", _fmt_date(hemo.get("last_updated")), col_w)
     y += 4.1
-    _draw_kv(pdf, margin, y, "BP GOAL:", cds.get("bp_goal") or "< 130/80 mmHg", col_w)
+    plan = dossier.get("care_plan") or {}
+    review = str(plan.get("review") or "review required").replace("_", " ")
+    _draw_kv(pdf, margin, y, "REVIEW:", review.upper(), col_w)
     _draw_kv(pdf, right_x, y, "DATE OF REPORT:", _fmt_date(dossier.get("generated_at")), col_w)
 
     # 4. Compact Risk-Factor / EHR Context Rows
@@ -290,24 +289,19 @@ def render_cardiologist_dossier_pdf(dossier: Dict[str, Any]) -> bytes:
     cuff_txt = (
         f"{_fmt_num(demo.get('cuff_sbp_mmhg'), 0)}/{_fmt_num(demo.get('cuff_dbp_mmhg'), 0)} mmHg"
         if demo.get("cuff_sbp_mmhg") is not None and demo.get("cuff_dbp_mmhg") is not None
-        else "None (sensor-only baseline)"
+        else "None recorded"
     )
     renal_txt = (
         f"Cr {_fmt_num(renal.get('creatinine_mg_dl'), 2)} mg/dL, eGFR {_fmt_num(renal.get('egfr_ckd_epi_2021'), 1)}"
         if renal.get("egfr_ckd_epi_2021") is not None
         else "Not recorded"
     )
-    ascvd_txt = (
-        f"{_fmt_num(lipids.get('ascvd_10yr_risk_percent'), 1)}%"
-        if lipids.get("ascvd_10yr_risk_percent") is not None
-        else "N/A"
-    )
     meds_list = demo.get("medications") or []
     meds_txt = ", ".join(meds_list[:6]) if meds_list else "None recorded"
 
-    _draw_kv(pdf, margin, y, "Cuff Baseline:", f"{cuff_txt}   |   Risk Factors: {', '.join(risk_flags) or 'None reported'}", content_w)
+    _draw_kv(pdf, margin, y, "Recorded BP:", f"{cuff_txt}   |   Risk Factors: {', '.join(risk_flags) or 'None reported'}", content_w)
     y += 3.8
-    _draw_kv(pdf, margin, y, "Labs & Risk:", f"Renal: {renal_txt}   |   10-yr ASCVD: {ascvd_txt}   |   Meds: {meds_txt}", content_w)
+    _draw_kv(pdf, margin, y, "Labs & Risk:", f"Renal: {renal_txt}   |   Meds: {meds_txt}", content_w)
 
     # 5. Horizontal-Ruled 3-Column Hemodynamic Summary Table
     y += 5.2
@@ -329,23 +323,13 @@ def render_cardiologist_dossier_pdf(dossier: Dict[str, Any]) -> bytes:
     dip_str = (
         f"{_fmt_num(diurnal.get('dipping_ratio_percent'), 1)}% ({diurnal.get('circadian_pattern', '')})"
         if diurnal.get("dipping_ratio_percent") is not None
-        else "Single-session"
+        else "Unknown"
     )
-    raw_comp = str(comp.get("category") or "N/A")
-    if "Severe" in raw_comp:
-        comp_short = "Severe Stiffening"
-    elif "Borderline" in raw_comp:
-        comp_short = "Borderline Compliance"
-    elif "Normal" in raw_comp:
-        comp_short = "Normal Elasticity"
-    else:
-        comp_short = _safe(raw_comp, 22)
-
     rows = [
-        (("Modeled BP:", bp_str), ("Resistance (R):", _fmt_num(hemo.get("R_systemic_resistance"), 2, " mmHg*s/mL")), ("Heart Rate:", _fmt_num(hemo.get("heart_rate_bpm"), 1, " bpm"))),
+        (("Filtered BP:", bp_str), ("Resistance (R):", _fmt_num(hemo.get("R_systemic_resistance"), 2, " mmHg*s/mL")), ("Heart Rate:", _fmt_num(hemo.get("heart_rate_bpm"), 1, " bpm"))),
         (("MAP / PP:", map_pp), ("Compliance (C):", _fmt_num(hemo.get("C_arterial_compliance"), 2, " mL/mmHg")), ("Stroke Volume:", _fmt_num(hemo.get("stroke_volume_ml"), 1, " mL"))),
-        (("BP Category:", hemo.get("bp_category") or "N/A"), ("Vascular Band:", comp_short), ("Cardiac Output:", _fmt_num(hemo.get("cardiac_output_l_per_min"), 2, " L/min"))),
-        (("Ref RMSE:", _fmt_num(hemo.get("model_confidence_rmse_mmhg"), 1, " mmHg")), ("Est. TPRI:", _fmt_num(hemo.get("estimated_tpri"), 0, " dyn*s/cm5")), ("PTT / Dipping:", f"{ptt_str} | {dip_str}")),
+        (("BP Category:", hemo.get("bp_category") or "N/A"), ("R / C status:", "Unverified"), ("Cardiac Output:", _fmt_num(hemo.get("cardiac_output_l_per_min"), 2, " L/min"))),
+        (("Cuff comparison:", "See history"), ("Source:", "Twin filter"), ("PAT / Dipping:", f"{ptt_str} | {dip_str}")),
     ]
     for left, mid, right in rows:
         _draw_kv(pdf, c1, y, left[0], left[1], cw)
@@ -372,16 +356,11 @@ def render_cardiologist_dossier_pdf(dossier: Dict[str, Any]) -> bytes:
         pdf_window_s = min(10.0, full_dur) if full_dur > 0 else 10.0
         ecg_slice = waveform["ecg"][: max(10, int(round(ecg_fs * pdf_window_s)))]
         ppg_slice = waveform["ppg"][: max(10, int(round(ppg_fs * pdf_window_s)))]
-        if full_dur > pdf_window_s + 0.2:
-            strip_title = (
-                f"SYNCHRONIZED WAVEFORM STRIP ({pdf_window_s:.1f} s rhythm excerpt of "
-                f"{full_dur:.1f} s capture - full strip in profile; ECG {ecg_fs:.0f} Hz / PPG {ppg_fs:.0f} Hz)"
-            )
-        else:
-            strip_title = (
-                f"SYNCHRONIZED WAVEFORM STRIP ({pdf_window_s:.1f} s capture; "
-                f"ECG {ecg_fs:.0f} Hz / PPG {ppg_fs:.0f} Hz)"
-            )
+        strip_title = (
+            f"ECG / PPG PREVIEW   |   {pdf_window_s:.1f} s of {full_dur:.1f} s"
+            f"   |   Display rates {ecg_fs:g} / {ppg_fs:g} Hz"
+            "   |   Recorded " + _fmt_date(waveform.get("timestamp"))
+        )
         pdf.cell(content_w, 3.6, _safe(strip_title))
         y += 4.0
         lane_h = 17.5
@@ -435,8 +414,8 @@ def render_cardiologist_dossier_pdf(dossier: Dict[str, Any]) -> bytes:
     pdf.set_xy(margin, y)
     pdf.set_font("Helvetica", "", 7.9)
     pdf.set_text_color(35, 45, 58)
-    pdf.multi_cell(content_w, 3.7, _safe(findings_text or "No narrative findings generated.", 1150))
-    y = min(pdf.get_y() + 2.6, 178.0)
+    pdf.multi_cell(content_w, 3.7, _safe(findings_text or "No narrative findings generated.", 640))
+    y = pdf.get_y() + 2.6
 
     pdf.set_xy(margin, y)
     pdf.set_font("Helvetica", "B", 8.6)
@@ -447,14 +426,33 @@ def render_cardiologist_dossier_pdf(dossier: Dict[str, Any]) -> bytes:
         impression_lines = [f"1) {_safe(hemo.get('bp_category', 'Resting'))} hemodynamic profile ({bp_str})."]
     pdf.set_font("Helvetica", "B", 7.7)
     pdf.set_text_color(30, 41, 59)
-    for line in impression_lines[:5]:
+    for line in impression_lines[:3]:
         if y > 206.0:
             break
         pdf.set_xy(margin + 1.0, y)
         pdf.multi_cell(content_w - 1.0, 3.6, _safe(line, 210))
         y = pdf.get_y() + 0.6
 
-    # 8. Accepted AI / Guideline Recommendations & Promoted What-If Simulations
+    # 8. Show cuff measurements separately from the filtered estimate.
+    if y <= 188:
+        y += 2.0
+        pdf.set_xy(margin, y)
+        pdf.set_font("Helvetica", "B", 8.5)
+        pdf.cell(content_w, 4.0, "RECORDED CUFF HISTORY  /  Last two recorded days per setting, daily means in mmHg")
+        y += 4.6
+        for source, label in (("clinic_cuff", "Clinic:"), ("home_cuff", "Home:")):
+            days = ((plan.get("trends") or {}).get(source) or {}).get("days") or []
+            values = "     |     ".join(
+                f"{d['date']}    {d['sbp']}/{d['dbp']}  (n={d['count']})" for d in days[-2:])
+            _draw_kv(pdf, margin, y, label, values or "No eligible readings", content_w)
+            y += 3.9
+        goal = (plan.get("discussion") or {}).get("agreed_goal") or "No active goal"
+        follow = plan.get("follow_up") or {}
+        _draw_kv(pdf, margin, y, "Follow-up:", (follow.get("date") or "Unscheduled")
+                 + "     |     Goal: " + goal.replace("_", " "), content_w)
+        y += 3.9
+
+    # 9. Clinician notes and selected, explicitly hypothetical simulations
     y = max(y + 2.2, 200.0)
     y = min(y, 212.0)
     box_h = 46.0
@@ -469,13 +467,17 @@ def render_cardiologist_dossier_pdf(dossier: Dict[str, Any]) -> bytes:
     pdf.set_xy(margin + 2.5, y + 2.0)
     pdf.set_font("Helvetica", "B", 7.6)
     pdf.set_text_color(27, 73, 101)
-    pdf.cell(half_w - 5.0, 3.6, "ACCEPTED AI / GUIDELINE RECOMMENDATIONS")
+    pdf.cell(half_w - 5.0, 3.6, "FOLLOW-UP AND CLINICIAN REVIEW")
 
     ry = y + 6.4
     pdf.set_font("Helvetica", "", 7.1)
     pdf.set_text_color(35, 45, 58)
+    if plan.get("next_action"):
+        pdf.set_xy(margin + 2.5, ry)
+        pdf.multi_cell(half_w - 5.0, 3.2, _safe(plan["next_action"], 200))
+        ry = pdf.get_y() + 0.9
     if accepted_recs:
-        for rec in accepted_recs[:6]:
+        for rec in accepted_recs[:3]:
             if ry > y + box_h - 4.5:
                 break
             pdf.set_xy(margin + 2.5, ry)
@@ -507,7 +509,7 @@ def render_cardiologist_dossier_pdf(dossier: Dict[str, Any]) -> bytes:
     pdf.set_xy(rx + 2.5, y + 2.0)
     pdf.set_font("Helvetica", "B", 7.6)
     pdf.set_text_color(27, 73, 101)
-    pdf.cell(half_w - 5.0, 3.6, f"ACCEPTED WHAT-IF SIMULATIONS ({len(promoted)})")
+    pdf.cell(half_w - 5.0, 3.6, f"HYPOTHETICAL SCENARIOS ({len(promoted)} ON FILE)")
 
     sy = y + 6.4
     if promoted:
@@ -517,22 +519,21 @@ def render_cardiologist_dossier_pdf(dossier: Dict[str, Any]) -> bytes:
             res = sc.get("result") or {}
             b_p = (res.get("baseline") or {}).get("pressures") or {}
             s_p = (res.get("scenario") or {}).get("pressures") or {}
-            b_th = (res.get("baseline") or {}).get("theta_mean") or []
-            s_th = (res.get("scenario") or {}).get("theta_mean") or []
-            header_line = f"#{_safe(str(sc.get('scenario_id', ''))[:8])}: "
+            mode = {"forward": "Forward", "inverse_target": "Fitted BP"}.get(
+                res.get("simulation_mode"), "Legacy")
+            day = _fmt_date(res.get("baseline_timestamp"))[:10]
+            header_line = f"{mode}  {day}   "
             if b_p.get("SBP") is not None and s_p.get("SBP") is not None:
                 header_line += (
                     f"{_fmt_num(b_p.get('SBP'), 0)}/{_fmt_num(b_p.get('DBP'), 0)} -> "
                     f"{_fmt_num(s_p.get('SBP'), 0)}/{_fmt_num(s_p.get('DBP'), 0)} mmHg"
                 )
-            if len(b_th) >= 2 and len(s_th) >= 2:
-                header_line += f" (R {_fmt_num(b_th[0], 2)}->{_fmt_num(s_th[0], 2)}, C {_fmt_num(b_th[1], 2)}->{_fmt_num(s_th[1], 2)})"
             pdf.set_xy(rx + 2.5, sy)
             pdf.set_font("Helvetica", "B", 6.9)
             pdf.set_text_color(28, 37, 50)
             pdf.cell(half_w - 5.0, 3.1, _safe(header_line, 66))
             sy += 3.1
-            note = sc.get("clinician_notes") or "Promoted for specialist review."
+            note = " ".join((sc.get("clinician_notes") or "Promoted for specialist review.").split())
             pdf.set_xy(rx + 2.5, sy)
             pdf.set_font("Helvetica", "", 6.7)
             pdf.set_text_color(55, 65, 81)
@@ -544,6 +545,9 @@ def render_cardiologist_dossier_pdf(dossier: Dict[str, Any]) -> bytes:
         pdf.set_text_color(100, 116, 139)
         pdf.multi_cell(half_w - 5.0, 3.4, "No hypothetical what-if simulations have been promoted for specialist review.")
 
+    pdf.set_xy(margin, y + box_h + 0.5)
+    pdf.set_font("Helvetica", "I", 6.4)
+    pdf.cell(content_w, 3.4, "Brief extract. Review the full record, scenario dates and clinician notes in the clinic portal.")
     # 9. Signature / Sign-Off Area
     sig_y = 269.0
     pdf.set_draw_color(74, 85, 104)
@@ -577,7 +581,7 @@ def render_cardiologist_dossier_pdf(dossier: Dict[str, Any]) -> bytes:
     pdf.set_xy(margin, 284.7)
     pdf.set_font("Helvetica", "", 6.6)
     pdf.set_text_color(100, 116, 139)
-    disclaimer = dossier.get("disclaimer") or REPORT_DISCLAIMER
+    disclaimer = "Research only. Confirm BP with a validated cuff. Scenarios cannot predict response to treatment."
     pdf.cell(content_w - 20.0, 3.4, _safe(disclaimer, 130))
     pdf.cell(20.0, 3.4, "Page 1 of 1", align="R")
 

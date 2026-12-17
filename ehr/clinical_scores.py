@@ -34,10 +34,10 @@ def bp_category(sbp: float, dbp: float) -> str:
         return "Normal"
     elif sbp < 130 and dbp < 80:
         return "Elevated"
-    elif 130 <= sbp < 140 or 80 <= dbp < 90:
-        return "Hypertension Stage 1"
     elif sbp >= 140 or dbp >= 90:
         return "Hypertension Stage 2"
+    elif 130 <= sbp < 140 or 80 <= dbp < 90:
+        return "Hypertension Stage 1"
     return "Unclassified"
 
 

@@ -135,6 +135,7 @@ class ProductionUpgradesTests(unittest.TestCase):
         env = {
             "OLLAMA_ENABLED": "false",
             "LLM_API_ENABLED": "true",
+            "CARDIOSYNX_ALLOW_LANGUAGE_PARSER": "true",
             "LLM_PROVIDER": "auto",
             "GEMINI_API_KEY": "test-gemini-paid-key",
             # Legacy Qwen model left in env must NOT leak into Gemini requests.
@@ -148,14 +149,14 @@ class ProductionUpgradesTests(unittest.TestCase):
 
             resp = self.client.post(
                 "/assistant/messages", headers=headers,
-                json={"patient_id": pid, "text": "what if my blood pressure were 128/82?"},
+                json={"patient_id": pid, "text": "model BP 128 over 82", "use_language_parser": True},
             )
             self.assertEqual(resp.status_code, 200, resp.text)
             body = resp.json()
-            self.assertEqual(body["validation_status"]["explanation_source"], "gemini")
-            self.assertEqual(body["validation_status"]["claim_verification"], "passed")
+            self.assertEqual(body["validation_status"]["parser"], "gemini")
+            self.assertTrue(body["action"]["requires_confirmation"])
 
-        self.assertEqual(len(calls), 2)
+        self.assertEqual(len(calls), 1)
         self.assertTrue(init_opts and init_opts[0]["api_version"] == "v1beta")
         self.assertEqual(init_opts[0]["retry_options"], {"attempts": 1})
         for kw in calls:
@@ -228,6 +229,7 @@ class ProductionUpgradesTests(unittest.TestCase):
         env = {
             "OLLAMA_ENABLED": "false",
             "LLM_API_ENABLED": "true",
+            "CARDIOSYNX_ALLOW_LANGUAGE_PARSER": "true",
             "LLM_PROVIDER": "auto",
             "GEMINI_API_KEY": "test-gemini-key",
             "GEMINI_MODEL": "gemini-4-hydrogen",
@@ -240,15 +242,15 @@ class ProductionUpgradesTests(unittest.TestCase):
              patch("urllib.request.urlopen", side_effect=_fake_urlopen):
             resp = self.client.post(
                 "/assistant/messages", headers=headers,
-                json={"patient_id": pid, "text": "what if my blood pressure were 128/82?"},
+                json={"patient_id": pid, "text": "model BP 128 over 82", "use_language_parser": True},
             )
         self.assertEqual(resp.status_code, 200, resp.text)
         body = resp.json()
-        self.assertEqual(body["validation_status"]["explanation_source"], "llm_api")
-        self.assertEqual(body["validation_status"]["claim_verification"], "passed")
-        # Cooldown avoids hitting the overloaded 503 primary twice on the same turn.
+        self.assertEqual(body["validation_status"]["parser"], "llm_api")
+        self.assertTrue(body["action"]["requires_confirmation"])
+        # Only a parser call. No second provider call for clinical prose.
         self.assertEqual(len(gemini_attempts), 1)
-        self.assertEqual(len(groq_urls), 2)
+        self.assertEqual(len(groq_urls), 1)
         self.assertTrue(all("api.groq.com" in u for u in groq_urls))
 
     # 2. Peak-preserving 30 s waveform preview
@@ -359,7 +361,8 @@ class ProductionUpgradesTests(unittest.TestCase):
         self.assertAlmostEqual(d["ptt_dynamics"]["mean_ptt_ms"], 148.0, places=1)
         self.assertEqual(d["ehr_correlates"]["renal_markers"]["creatinine_mg_dl"], 1.4)
         self.assertIsNotNone(d["ehr_correlates"]["renal_markers"]["egfr_ckd_epi_2021"])
-        self.assertIsNotNone(d["ehr_correlates"]["lipid_panel"]["ascvd_10yr_risk_percent"])
+        self.assertIsNone(d["ehr_correlates"]["lipid_panel"]["ascvd_10yr_risk_percent"])
+        self.assertIsNone(d["ehr_correlates"]["renal_markers"]["ckd_stage"])
         self.assertEqual(d["waveform_preview"]["duration_s"], 30.0)
         self.assertEqual(len(d["waveform_preview"]["ecg"]), 3000)
         self.assertEqual(len(d["accepted_recommendations"]), 2)
@@ -375,6 +378,17 @@ class ProductionUpgradesTests(unittest.TestCase):
         self.assertTrue(pdf_res.content.startswith(b"%PDF-"))
         self.assertIn(b"/Count 1", pdf_res.content)
         self.assertGreater(len(pdf_res.content), 4000)
+        import hashlib
+        digest = hashlib.sha256(pdf_res.content).hexdigest()
+        self.assertEqual(pdf_res.headers["X-Content-SHA256"], digest)
+        self.assertIn("no-store", pdf_res.headers["Cache-Control"])
+        route = f"/patients/{pid}/cardiologist-dossier/pdf"
+        receipt = self.client.post(f"{route}/{digest}/acknowledge", headers=headers)
+        self.assertEqual(receipt.status_code, 200, receipt.text)
+        self.assertEqual(receipt.json()["status"], "acknowledged")
+        self.assertEqual(receipt.json(), self.client.post(f"{route}/{digest}/acknowledge",
+                                                          headers=headers).json())
+        self.assertEqual(self.client.post(f"{route}/{'0'*64}/acknowledge", headers=headers).status_code, 404)
 
         # Export must strip waveform_preview / raw ecg & ppg keys
         exp_res = self.client.get(f"/patients/{pid}/export", headers=headers)

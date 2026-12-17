@@ -19,14 +19,17 @@ from app.db import session_scope
 from app.errors import StageError
 from app.persistence_models import AssistantScenarioRow, AuditEntryRow, PatientRow
 from app.security.principal import Principal
-from app.security.rbac import STAFF_ROLES, require_patient_access
-from app.services.claim_verifier import verify_numeric_claims
+from app.security.rbac import has_active_consent, CLINICIAN, HOSPITAL_ADMIN, require_hospital_access, require_patient_access
+from app.services.care import care_for, with_care
+from agents.dialogue import URGENT
+from twin.care import CHECK, RED_FLAGS
 from app.services.identity import ensure_identity_schema
 from app.store import store
 from deployment.config import settings
 from physiology.numerical_windkessel import (
     C_RANGE,
     R_RANGE,
+    is_plausible,
     pressure_dict,
     simulate,
     simulate_to_trace,
@@ -36,6 +39,10 @@ from twin.analysis_layer import build_report
 from twin.state_schema import State
 
 SUPPORTED_PARAMETERS = {
+    "resistance": {"label": "R", "unit": "mmHg*s/mL", "kind": "number",
+                   "min": R_RANGE[0], "max": R_RANGE[1]},
+    "compliance": {"label": "C", "unit": "mL/mmHg", "kind": "number",
+                   "min": C_RANGE[0], "max": C_RANGE[1]},
     "sbp": {"label": "Systolic blood pressure", "unit": "mmHg", "kind": "number",
             "min": 60, "max": 260},
     "dbp": {"label": "Diastolic blood pressure", "unit": "mmHg", "kind": "number",
@@ -58,8 +65,8 @@ BANNED_TEXT = re.compile(
     r"diagnos\w*)\b", re.IGNORECASE)
 UNSUPPORTED_MESSAGE = (
     "I can't simulate medications, treatment, diet, exercise, or diagnoses. "
-    "I can simulate hypothetical systolic/diastolic pressure, heart rate, or "
-    "stroke volume values. This is not a treatment recommendation.")
+    "I can simulate changes in blood pressure, heart rate, stroke volume, "
+    "resistance or compliance. This is not a treatment recommendation.")
 
 
 def _now() -> float:
@@ -89,6 +96,10 @@ def _baseline(state: State) -> Dict[str, Any]:
 
 def _current_value(name: str, theta: np.ndarray,
                    pressures: Dict[str, float]) -> float:
+    if name == "resistance":
+        return float(theta[0])
+    if name == "compliance":
+        return float(theta[1])
     if name == "sbp":
         return float(pressures["SBP"])
     if name == "dbp":
@@ -130,6 +141,8 @@ def _requested_values(changes: List[Dict[str, Any]], theta: np.ndarray,
             raise StageError("assistant", "invalid_value",
                              f"{name} requires a numeric value", 422)
         value = float(value)
+        if not np.isfinite(value):
+            raise StageError("assistant", "invalid_value", "A finite number is required.", 422)
         current = _current_value(name, theta, pressures)
         target = value if mode == "set" else current + value
         spec = SUPPORTED_PARAMETERS[name]
@@ -175,14 +188,22 @@ def _solve_rc(hr: float, sv: float, target_sbp: float, target_dbp: float,
     return r_value, c_value
 
 
-def _compute_scenario(patient_id: str, changes: List[Dict[str, Any]]
-                      ) -> Dict[str, Any]:
-    baseline_state = _state(patient_id)
-    theta = np.asarray(baseline_state.theta_mean, dtype=np.float64).copy()
-    pressures = pressure_dict(*[float(x) for x in theta])
+def _compute_scenario(patient_id: str, changes: List[Dict[str, Any]], *,
+                      parent: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    if parent:
+        baseline = parent["result"]["scenario"]
+        captured = parent["result"]["baseline_timestamp"]
+    else:
+        state = _state(patient_id)
+        baseline = _baseline(state)
+        captured = state.last_updated
+    theta = np.array(baseline["theta_mean"], dtype=np.float64, copy=True)
+    pressures = baseline["pressures"]
     requested = _requested_values(changes, theta, pressures)
-    baseline = _baseline(baseline_state)
-
+    inverse = bool({"sbp", "dbp"} & requested.keys())
+    if inverse and {"resistance", "compliance"} & requested.keys():
+        raise StageError("assistant", "overconstrained_scenario",
+                         "Choose BP targets or vary R and C in a forward simulation.", 422)
     hr = float(requested.get("heart_rate", theta[2]))
     sv = float(requested.get("stroke_volume_ml", theta[3]))
     sbp = float(requested.get("sbp", pressures["SBP"]))
@@ -191,20 +212,32 @@ def _compute_scenario(patient_id: str, changes: List[Dict[str, Any]]
         raise StageError("assistant", "invalid_blood_pressure",
                          "systolic pressure must exceed diastolic pressure", 422)
 
-    r_value, c_value = _solve_rc(hr, sv, sbp, dbp, float(theta[0]),
-                                 float(theta[1]))
+    if inverse:
+        if not 10 <= sbp - dbp <= 150:
+            raise StageError("assistant", "invalid_pulse_pressure",
+                             "Check the target against the other pressure.", 422)
+        r_value, c_value = _solve_rc(hr, sv, sbp, dbp, float(theta[0]), float(theta[1]))
+        assumptions = ("BP is a supplied target. Any unspecified pressure stays at baseline. "
+                       "The solver fits R and C for the selected HR and SV.")
+    else:
+        r_value = requested.get("resistance", float(theta[0]))
+        c_value = requested.get("compliance", float(theta[1]))
+        assumptions = ("Only the requested parameters change. All other parameters stay "
+                       "fixed and the solver calculates the resulting BP.")
     scenario_theta = np.array(validate_theta(r_value, c_value, hr, sv),
                               dtype=np.float64)
-    scenario_state = State(
-        patient_id=patient_id,
-        theta_mean=scenario_theta,
-        theta_cov=np.asarray(baseline_state.theta_cov, dtype=np.float64).copy(),
-        last_updated=_now(),
-        prior=baseline_state.prior,
-        model_version="what-if-v1",
-    )
-    scenario_pressures = pressure_dict(*[float(x) for x in scenario_theta])
-    scenario_report = build_report(scenario_state)
+    scenario_pressures = pressure_dict(*scenario_theta.tolist())
+    plausible = bool(is_plausible(np.array([scenario_pressures[key]
+                                            for key in ("SBP", "DBP", "MAP", "PP")])))
+    # A synthetic branch has neither observed uncertainty nor a patient care plan.
+    scenario_report = {
+        "hypothetical": True, "clinically_validated": False,
+        "model_version": "what-if-v2", "summary": assumptions,
+        "theta": {k: {"value": float(v), "validated": False}
+                  for k, v in zip(("R", "C", "HR", "SV"), scenario_theta)},
+        "pressure": {k: {"value": float(v), "unit": "mmHg", "validated": False}
+                     for k, v in scenario_pressures.items()},
+    }
     applied = []
     labels = ["R", "C", "HR", "SV"]
     for index, name in enumerate(labels):
@@ -216,7 +249,16 @@ def _compute_scenario(patient_id: str, changes: List[Dict[str, Any]]
         })
     explanation = _explain(baseline, scenario_theta, scenario_pressures,
                            applied)
+    warnings = [assumptions, "This hypothetical calculation cannot predict a treatment response."]
+    if not plausible:
+        warnings.append("Result outside model plausibility checks. Do not interpret clinically.")
     return {
+        "simulation_mode": "inverse_target" if inverse else "forward",
+        "baseline_timestamp": captured,
+        "baseline_scenario_id": parent["scenario_id"] if parent else None,
+        "pressure_delta_mmhg": {key: float(val - pressures[key])
+                                for key, val in scenario_pressures.items()},
+        "plausible": plausible,
         "baseline": baseline,
         "scenario": {
             "theta_names": labels,
@@ -227,11 +269,8 @@ def _compute_scenario(patient_id: str, changes: List[Dict[str, Any]]
         "applied_changes": applied,
         "requested_targets": {name: float(value)
                               for name, value in requested.items()},
-        "explanation": explanation,
-        "warnings": [
-            "hypothetical scenario; not a treatment recommendation",
-            "scenario is a deep copy and is not stored as a twin/EHR event",
-        ],
+        "explanation": explanation + "\n" + " ".join(warnings),
+        "warnings": warnings,
     }
 
 
@@ -255,62 +294,8 @@ def _explain(baseline: Dict[str, Any], scenario_theta: np.ndarray,
         f"{scenario_pressures['DBP']:.1f} mmHg "
         f"(MAP {scenario_pressures['MAP']:.1f}, "
         f"PP {scenario_pressures['PP']:.1f}, CO {scen_co:.2f} L/min).\n"
-        f"Solved Windkessel shifts: {changed or 'none'}."
+        f"Parameter changes include {changed or 'none'}."
     )
-
-
-def _hemodynamic_profile(theta: Any, pressures: Dict[str, float]) -> Dict[str, Any]:
-    from ehr.clinical_scores import bp_category
-
-    r_val, c_val, hr_val, sv_val = [float(x) for x in theta[:4]]
-    co_val = (hr_val * sv_val) / 1000.0
-    if r_val < 0.7:
-        r_cat = "low_resistance"
-    elif r_val <= 1.3:
-        r_cat = "normal_resistance"
-    else:
-        r_cat = "elevated_resistance"
-    if c_val < 0.8:
-        c_cat = "severe_arterial_stiffening"
-    elif c_val < 1.2:
-        c_cat = "borderline_compliance"
-    else:
-        c_cat = "normal_compliance"
-    return {
-        "R_mmhg_s_per_ml": round(r_val, 3),
-        "C_ml_per_mmhg": round(c_val, 3),
-        "HR_bpm": round(hr_val, 1),
-        "SV_ml": round(sv_val, 1),
-        "CO_l_per_min": round(co_val, 2),
-        "SBP_mmhg": round(float(pressures["SBP"]), 1),
-        "DBP_mmhg": round(float(pressures["DBP"]), 1),
-        "MAP_mmhg": round(float(pressures["MAP"]), 1),
-        "PP_mmhg": round(float(pressures["PP"]), 1),
-        "bp_category": bp_category(float(pressures["SBP"]), float(pressures["DBP"])),
-        "resistance_category": r_cat,
-        "compliance_category": c_cat,
-    }
-
-
-def _patient_clinical_context(patient_id: str) -> Dict[str, Any]:
-    """Return compact, non-null latest EHR metadata for physics grounding."""
-    ctx: Dict[str, Any] = {}
-    records = store.list_records(patient_id, limit=1)
-    if not records:
-        return ctx
-    rec = records[0] if isinstance(records[0], dict) else {}
-    static = rec.get("static") if isinstance(rec.get("static"), dict) else {}
-    derived = rec.get("ehr_derived") if isinstance(rec.get("ehr_derived"), dict) else {}
-    for key in ("age", "sex", "smoker", "diabetes"):
-        if static.get(key) is not None:
-            ctx[key] = static[key]
-    for key in ("sbp", "dbp"):
-        if static.get(key) is not None:
-            ctx[f"cuff_{key}_mmhg"] = round(float(static[key]), 1)
-    for key in ("bmi", "bp_category", "egfr"):
-        if derived.get(key) is not None:
-            ctx[key] = derived[key]
-    return ctx
 
 
 _OLLAMA_CACHE: Dict[str, Any] = {"checked_at": 0.0, "client": None}
@@ -464,112 +449,6 @@ def _ollama_client() -> Any:
     return _api_client()
 
 
-def _compact_branch(branch: Dict[str, Any]) -> Dict[str, Any]:
-    if not isinstance(branch, dict):
-        return {}
-    out = {
-        k: branch[k]
-        for k in ("theta_names", "theta_mean", "pressures")
-        if k in branch
-    }
-    report = branch.get("report")
-    if isinstance(report, dict):
-        for key in ("summary", "clinical"):
-            if key in report:
-                out[key] = report[key]
-    return out
-
-
-def _agent_one_payload(result: Dict[str, Any],
-                       patient_context: Optional[Dict[str, Any]] = None
-                       ) -> Dict[str, Any]:
-    base_branch = _compact_branch(result.get("baseline", {}))
-    scen_branch = _compact_branch(result.get("scenario", {}))
-    deltas: Dict[str, float] = {}
-    if base_branch.get("theta_mean") and base_branch.get("pressures"):
-        bp = _hemodynamic_profile(base_branch["theta_mean"], base_branch["pressures"])
-        base_branch["hemodynamics"] = bp
-        if scen_branch.get("theta_mean") and scen_branch.get("pressures"):
-            sp = _hemodynamic_profile(scen_branch["theta_mean"], scen_branch["pressures"])
-            scen_branch["hemodynamics"] = sp
-            deltas = {
-                "dR_mmhg_s_per_ml": round(sp["R_mmhg_s_per_ml"] - bp["R_mmhg_s_per_ml"], 3),
-                "dC_ml_per_mmhg": round(sp["C_ml_per_mmhg"] - bp["C_ml_per_mmhg"], 3),
-                "dHR_bpm": round(sp["HR_bpm"] - bp["HR_bpm"], 1),
-                "dSV_ml": round(sp["SV_ml"] - bp["SV_ml"], 1),
-                "dCO_l_per_min": round(sp["CO_l_per_min"] - bp["CO_l_per_min"], 2),
-                "dSBP_mmhg": round(sp["SBP_mmhg"] - bp["SBP_mmhg"], 1),
-                "dDBP_mmhg": round(sp["DBP_mmhg"] - bp["DBP_mmhg"], 1),
-                "dMAP_mmhg": round(sp["MAP_mmhg"] - bp["MAP_mmhg"], 1),
-                "dPP_mmhg": round(sp["PP_mmhg"] - bp["PP_mmhg"], 1),
-            }
-    applied = {}
-    for item in result.get("applied_changes", []):
-        if not isinstance(item, dict):
-            continue
-        param = str(item.get("parameter"))
-        digits = 3 if param in ("R", "C") else 1
-        old_v = round(float(item["old"]), digits) if item.get("old") is not None else None
-        new_v = round(float(item["new"]), digits) if item.get("new") is not None else None
-        entry: Dict[str, Any] = {"old": old_v, "new": new_v, "unit": item.get("unit")}
-        if old_v is not None and new_v is not None:
-            entry["delta"] = round(new_v - old_v, digits)
-        applied[param] = entry
-    payload = {
-        "hypothetical": True,
-        "baseline": base_branch,
-        "scenario": scen_branch,
-        "deltas": deltas,
-        "applied_changes": applied,
-        "requested_targets": result.get("requested_targets", {}),
-        "caveats": result.get("warnings", []),
-        "alerts": [],
-    }
-    if patient_context:
-        payload["patient_context"] = patient_context
-    return payload
-
-
-def _slm_explanation(result: Dict[str, Any],
-                     intent: Dict[str, Any],
-                     patient_id: Optional[str] = None
-                     ) -> Tuple[str, str, str, Dict[str, Any]]:
-    """Return ``(text, source, verification, extra)`` with deterministic fallback."""
-    deterministic = str(result.get("explanation") or "")
-    client = _ollama_client()
-    if client is None:
-        return deterministic, "deterministic_fallback", "unavailable", {}
-    try:
-        from agents.agent_one import AgentOne
-        from app.services.claim_verifier import fact_numbers_from_text
-
-        patient_ctx = _patient_clinical_context(patient_id) if patient_id else None
-        payload = _agent_one_payload(result, patient_context=patient_ctx)
-        payload["intent_changes"] = intent.get("changes") or []
-        body = AgentOne(client).explain_whatif(payload)
-        verifier_facts = {
-            **payload,
-            "delta_magnitudes": [abs(float(v)) for v in (payload.get("deltas") or {}).values()],
-            "model_terms": [1, 2],
-            "raw_baseline": result.get("baseline", {}).get("pressures", {}),
-            "raw_scenario": result.get("scenario", {}).get("pressures", {}),
-            "summary_numbers": (
-                fact_numbers_from_text(payload["baseline"].get("summary", ""))
-                + fact_numbers_from_text(payload["scenario"].get("summary", ""))
-                + fact_numbers_from_text(deterministic)
-            ),
-        }
-        ok, violations = verify_numeric_claims(body, verifier_facts)
-        if not ok:
-            return (deterministic, "deterministic_fallback",
-                    "claim_verification_failed",
-                    {"claim_violations": list(violations[:6])})
-        return body, getattr(client, "provider_name", "ollama"), "passed", {}
-    except Exception as exc:  # noqa: BLE001 - optional explanation boundary
-        return (deterministic, "deterministic_fallback", "error",
-                {"llm_error": str(exc)[:180]})
-
-
 def _stage_error_message(exc: StageError) -> str:
     details = exc.to_dict().get("error", {})
     return str(details.get("message") or details.get("code")
@@ -614,12 +493,23 @@ def _persist_scenario(principal: Principal, patient_id: str,
 
 
 def what_if(principal: Principal, patient_id: str,
-            changes: List[Dict[str, Any]], *, persist: bool = True
+            changes: List[Dict[str, Any]], *, persist: bool = True,
+            baseline_scenario_id: Optional[str] = None,
+            combine_with_previous: bool = False
             ) -> Dict[str, Any]:
     require_patient_access(principal, patient_id, scope="write")
-    result = _compute_scenario(patient_id, changes)
+    if combine_with_previous and not baseline_scenario_id:
+        raise StageError("assistant", "baseline_required",
+                         "Select the scenario ID to build on.", 422)
+    parent = (get_scenario(principal, patient_id, baseline_scenario_id)
+              if baseline_scenario_id else None)
+    if parent and ((parent.get("expires_at") and parent["expires_at"] <= _now()) or
+                   "baseline_timestamp" not in parent["result"] or
+                   not parent["result"].get("plausible")):
+        raise StageError("assistant", "invalid_baseline", "Start a new simulation.", 422)
+    result = _compute_scenario(patient_id, changes, parent=parent)
     scenario_id = (_persist_scenario(
-        principal, patient_id, {"changes": changes}, result)
+        principal, patient_id, {"changes": changes, "baseline_scenario_id": baseline_scenario_id}, result)
         if persist else None)
     return {
         "scenario_id": scenario_id or "",
@@ -640,7 +530,11 @@ def get_scenario(principal: Principal, patient_id: str,
     with session_scope() as session:
         row = session.get(AssistantScenarioRow, scenario_id)
         if (row is None or row.patient_id != patient_id
-                or row.deleted_at is not None):
+                or row.deleted_at is not None
+                or (principal.account_type == "patient" and not row.promoted_to_patient
+                    and row.actor_user_id != principal.user_id)
+                or (row.expires_at and row.expires_at <= _now()
+                    and not (row.promoted_to_cardiologist or row.promoted_to_patient))):
             raise StageError("assistant", "scenario_not_found",
                              "scenario not found", 404)
         return {
@@ -673,6 +567,11 @@ def delete_scenario(principal: Principal, patient_id: str,
                 or row.deleted_at is not None):
             raise StageError("assistant", "scenario_not_found",
                              "scenario not found", 404)
+        if (row.promoted_to_cardiologist or row.promoted_to_patient):
+            raise StageError("assistant", "shared_scenario",
+                             "Remove the sharing flags before deleting a shared scenario.", 409)
+        if principal.is_user and row.actor_user_id != principal.user_id:
+            raise StageError("assistant", "forbidden", "Only the author can delete this draft.", 403)
         row.status = "deleted"
         row.deleted_at = _now()
         row.updated_at = row.deleted_at
@@ -708,10 +607,10 @@ def promote_scenario(principal: Principal, patient_id: str,
                      share_with_cardiologist: bool = False,
                      clinician_notes: Optional[str] = None,
                      accepted_recommendations: Optional[List[str]] = None) -> Dict[str, Any]:
-    require_patient_access(principal, patient_id, scope="write")
-    if principal.is_user and not principal.roles.intersection(STAFF_ROLES):
-        raise StageError("assistant", "forbidden",
-                         "only staff/clinicians can promote what-if scenarios", 403)
+    patient = require_patient_access(principal, patient_id, scope="write")
+    require_hospital_access(principal, patient.hospital_id, allowed_roles={CLINICIAN, HOSPITAL_ADMIN})
+    if (share_with_patient or share_with_cardiologist) and not has_active_consent(patient):
+        raise StageError("assistant", "consent_required", "Check current consent before sharing.", 403)
     ensure_identity_schema()
     now = _now()
     cleaned_recs = (
@@ -723,6 +622,12 @@ def promote_scenario(principal: Principal, patient_id: str,
         if row is None or row.patient_id != patient_id or row.deleted_at is not None:
             raise StageError("assistant", "scenario_not_found",
                              "scenario not found", 404)
+        if share_with_cardiologist or share_with_patient:
+            if not (row.result or {}).get("plausible"):
+                raise StageError("assistant", "review_required",
+                                 "Repeat this simulation with a plausible v2 result.", 422)
+            if row.expires_at and row.expires_at <= now:
+                raise StageError("assistant", "scenario_expired", "Repeat this simulation.", 422)
         row.promoted_to_patient = bool(share_with_patient)
         row.promoted_to_cardiologist = bool(share_with_cardiologist)
         row.clinician_notes = clinician_notes.strip() if clinician_notes else None
@@ -770,7 +675,7 @@ def list_promoted_scenarios(principal: Principal, patient_id: str, *,
             AssistantScenarioRow.patient_id == patient_id,
             AssistantScenarioRow.deleted_at.is_(None),
         )
-        if for_patient:
+        if for_patient or principal.account_type == "patient":
             query = query.where(AssistantScenarioRow.promoted_to_patient.is_(True))
         elif for_cardiologist:
             query = query.where(AssistantScenarioRow.promoted_to_cardiologist.is_(True))
@@ -847,213 +752,182 @@ def _list_options() -> List[Dict[str, Any]]:
             for name, spec in SUPPORTED_PARAMETERS.items()]
 
 
+_SIMULATION = re.compile(r"\b(what if|simulate|suppose|imagine|try|model|hypothetical|set|increase|decrease|raise|lower|reduce)\b")
+_TERMS = {"heart rate": "heart_rate", "hr": "heart_rate", "sv": "stroke_volume_ml",
+          "stroke volume": "stroke_volume_ml", "sbp": "sbp", "systolic": "sbp",
+          "dbp": "dbp", "diastolic": "dbp", "resistance": "resistance",
+          "compliance": "compliance"}
+_TERM = r"\b(" + "|".join(_TERMS) + r")\b"
+_NUMBER = r"([+-]?\d+(?:\.\d+)?)"
+_CHANGE = re.compile(
+    r"(?:(increase|decrease|reduce|raise|lower)\s+(?:my\s+)?)?" + _TERM
+    + r"\s*(?:(increases?|decreases?|drops?|rises?|falls?)\s*)?"
+    + r"(?:was |were |is |of |at |to |[=:]\s*)?(by\s+)?" + _NUMBER)
+
+
 def _fallback_intent(text: str) -> Dict[str, Any]:
-    if BANNED_TEXT.search(text):
-        return {"action": "unsupported", "message": UNSUPPORTED_MESSAGE}
-    lowered = text.lower()
-    if "reset" in lowered or "start over" in lowered:
-        return {"action": "reset", "message": "Scenario reset."}
-    if "option" in lowered or "what can" in lowered or "list" in lowered:
+    """Only explicit scenarios with supported units can reach the solver."""
+    text = text.lower().strip(" .?!")
+    if text in {"reset", "start over", "reset scenario"}:
+        return {"action": "reset"}
+    if re.search(r"\b(options|what can i simulate|list parameters)\b", text):
         return {"action": "list_options"}
-    if ("how" in lowered or "current" in lowered or "summary" in lowered
-            or "doing" in lowered):
-        return {"action": "show_current"}
-    bp = re.search(r"(\d{2,3})\s*/\s*(\d{2,3})", text)
-    changes: List[Dict[str, Any]] = []
+    hypothetical = bool(_SIMULATION.search(text))
+    if not hypothetical:
+        for topic, terms in (("diet", r"diet|food|salt|sodium|eat|nutrition"),
+                             ("activity", r"exercise|activity|walk|walking"),
+                             ("medication", r"missed doses?|missed medication|refills?")):
+            if re.search(r"\b(" + terms + r")\b", text):
+                return {"action": "care", "topic": topic}
+    if BANNED_TEXT.search(text) or re.search(
+            r"\b(salt|sodium|food|walking|walk|running|smoking|alcohol|caffeine|refills?|weight)\b", text):
+        return {"action": "unsupported"}
+    if not hypothetical:
+        if re.search(r"\d", text):
+            return {"action": "clarify", "message": "Is this a measured reading or a hypothetical value? "
+                    "Record measured readings in the visit form."}
+        if re.search(r"\b(trend|progress|history|follow.up)\b", text):
+            return {"action": "care", "topic": "monitoring"}
+        if re.search(r"\b(how am i doing|current|latest|summary|my blood pressure|my bp)\b", text):
+            return {"action": "show_current"}
+        return {"action": "unsupported"}
+
+    clarify = {"action": "clarify", "message": "Which single change or pressure pair should I model? "
+               "Specify a target or a signed change with its parameter."}
+    if re.search(r"%|\b(percent|kpa|mg|grams?|months?|days?|weeks?|hours?|years?|not|don't|instead|or)\b", text):
+        return {**clarify, "allow_parser": False}
+    changes = []
+    bp = re.search(r"(?<![.\d+-])(\d{2,3})\s*/\s*(\d{2,3})(?![.\d])", text)
     if bp:
-        changes += [{"parameter": "sbp", "mode": "set",
-                     "value": float(bp.group(1))},
-                    {"parameter": "dbp", "mode": "set",
-                     "value": float(bp.group(2))}]
-    hr = re.search(r"(?:heart rate|hr)\D{0,12}(\d{2,3})", lowered)
-    if hr:
-        changes.append({"parameter": "heart_rate", "mode": "set",
-                        "value": float(hr.group(1))})
-    sv = re.search(r"(?:stroke volume|sv)\D{0,12}(\d{2,3})", lowered)
-    if sv:
-        changes.append({"parameter": "stroke_volume_ml", "mode": "set",
-                        "value": float(sv.group(1))})
-    if changes:
-        return {"action": "what_if", "changes": changes}
-    if ("what if" in lowered
-            or re.search(r"\b(blood pressure|pressure|bp|heart rate|hr|stroke volume)\b", lowered)):
-        return {"action": "clarify",
-                "message": "What blood pressure, heart rate, or stroke volume "
-                           "would you like to try?"}
-    return {"action": "unsupported", "message": UNSUPPORTED_MESSAGE}
+        changes.extend({"parameter": name, "mode": "set", "value": float(num)}
+                       for name, num in zip(("sbp", "dbp"), bp.groups()))
+        text = text[:bp.start()] + " " + text[bp.end():]
+    for match in _CHANGE.finditer(text):
+        before, name, after, by, number = match.groups()
+        direction = before or after or ""
+        relative = by or number[0] in "+-"
+        if (by and not direction and number[0] not in "+-") or (direction and number[0] in "+-"):
+            return clarify
+        if direction and not by and "to " not in match.group():
+            return clarify
+        value = float(number)
+        if relative and direction.startswith(("decrease", "reduce", "lower", "drop", "fall")):
+            value = -value
+        changes.append({"parameter": _TERMS[name], "mode": "change" if relative else "set",
+                        "value": value})
+    leftover = _CHANGE.sub(" ", text)
+    if not changes or re.search(r"\d", leftover) or re.search(_TERM, leftover):
+        return clarify
+    if re.search(r"\b(weight|cholesterol|diabetes|glucose|creatinine|smoking|bmi)\b", text):
+        return {"action": "unsupported"}
+    return {"action": "what_if", "changes": changes}
 
 
-def message(principal: Principal, patient_id: str, text: str
-            ) -> Dict[str, Any]:
-    require_patient_access(principal, patient_id, scope="read")
+def _parse_proposal(text, patient_id):
+    """Optional parser for unfamiliar language. Never execute or display model prose."""
+    from agents.agent_two import build_schema, build_system_prompt, parse_llm_output
+    from app.assistant_models import WhatIfChange
+
+    if not _env_flag("CARDIOSYNX_ALLOW_LANGUAGE_PARSER", False):
+        return None, "disabled"
+    client = _ollama_client()
+    if client is None:
+        return None, "unavailable"
+    raw = client.complete_json(build_system_prompt(), [{"role": "user", "content": text}], build_schema())
+    proposal, _ = parse_llm_output(raw)
+    if not proposal or proposal["action"] != "what_if" or not 1 <= len(proposal["changes"]) <= 4:
+        return None, "unconfirmed"
+    changes = [WhatIfChange.model_validate(item).model_dump() for item in proposal["changes"]]
+    state = _state(patient_id)
+    _requested_values(changes, state.theta_mean, pressure_dict(*state.theta_mean.tolist()))
+    numbers = sorted(abs(float(x)) for x in re.findall(_NUMBER, text))
+    if numbers != sorted(abs(item["value"]) for item in changes):
+        return None, "unconfirmed"
+    return {"action": "what_if", "changes": changes}, getattr(client, "provider_name", "ollama")
+
+
+def message(principal: Principal, patient_id: str, text: str, *,
+            use_language_parser=False, include_explanation=True) -> Dict[str, Any]:
+    patient = require_patient_access(principal, patient_id, scope="read")
     clean = " ".join(str(text or "").split())[:500]
     if not clean:
-        raise StageError("assistant", "text_required",
-                         "message text is required", 422)
+        raise StageError("assistant", "text_required", "Message text is required.", 422)
+    plan = care_for(patient_id)
+    status = {"deterministic": "True", "policy": "bounded-dialogue-v1",
+              "explanation_source": "deterministic", "clinical_validation": "research_only"}
+
+    def reply(kind, body, **kwargs):
+        return {"patient_id": patient_id, "type": kind, "text": body,
+                "validation_status": status, **kwargs}
+
+    if URGENT.search(clean) or plan["review"] == "emergency_symptoms":
+        return reply("urgent", RED_FLAGS)
+    if plan["review"] in ("urgent_cuff_review", "low_cuff_review"):
+        return reply("defer", plan["next_action"] + " " + RED_FLAGS)
     intent = _fallback_intent(clean)
-    client = None
-    router_error: Optional[str] = None
-    try:
-        from agents.agent_two import (
-            build_schema,
-            build_system_prompt,
-            dispatch_guard,
-            parse_llm_output,
-        )
-        guarded = dispatch_guard(clean)
-        client = _ollama_client()
-        if guarded["action"] != "delegate" or client is None:
-            intent = _fallback_intent(clean)
-        else:
-            raw = client.complete_json(
-                build_system_prompt(),
-                [{"role": "user", "content": clean}],
-                build_schema(),
-            )
-            routed, _reason = parse_llm_output(raw)
-            if routed is not None:
-                intent = routed
-    except Exception as exc:  # noqa: BLE001 - optional router boundary
-        intent = _fallback_intent(clean)
-        router_error = str(exc)[:180]
     action = intent["action"]
+    if action == "care":
+        topic = intent["topic"]
+        prompts = plan["guidance"].get(topic, ["Discuss your medicine questions with a pharmacist or clinician."])
+        body = " ".join(prompts)
+        if topic == "monitoring":
+            days = plan["trends"]["clinic_cuff"]["days"]
+            if len(days) >= 2:
+                body = " ".join(f"{d['date']} clinic average {d['sbp']}/{d['dbp']} mmHg."
+                                for d in days[-2:]) + " " + body
+            else:
+                body = "There are fewer than two eligible clinic days. " + body
+        return reply("care", body, action=intent)
+    if action == "show_current":
+        report = with_care(store.get_report(patient_id), plan)
+        if not report or not report.get("pressure"):
+            return reply("defer", "There is no visit estimate to explain. " + CHECK)
+        p = report["pressure"]
+        summary = report.get("patient_summary", {})
+        body = (f"Latest saved research estimate at {report.get('generated_from_timestamp_iso', 'unknown time')} "
+                f"is {p['SBP']['value']:.0f}/{p['DBP']['value']:.0f} mmHg. "
+                + summary.get("status_text", CHECK))
+        return reply("show_current", body, action=intent, report=report)
+    if action == "reset":
+        # The client discards its selected ID. Persisted scenarios have an explicit DELETE route.
+        return reply("reset", "Start a new simulation from the filtered state. Saved scenarios are unchanged.",
+                     action=intent)
+    if action == "list_options":
+        return reply(action, "For a forward simulation change HR, SV, resistance or compliance. "
+                     "To fit a pressure target, supply SBP or DBP.", action=intent)
     if action == "what_if":
         try:
             result = what_if(principal, patient_id, intent["changes"])
         except StageError as exc:
-            return {
-                "patient_id": patient_id,
-                "type": "unsupported",
-                "text": _stage_error_message(exc),
-                "action": intent,
-                "report": None,
-                "validation_status": {"deterministic": "True"},
-            }
-        if router_error is not None:
-            explanation = str(result.get("explanation") or "")
-            explanation_source = "deterministic_fallback"
-            claim_verification = "error"
-            slm_meta = {"llm_error": router_error}
-        else:
-            explanation, explanation_source, claim_verification, slm_meta = _slm_explanation(
-                result, intent, patient_id=patient_id)
-        validation_status = dict(result["validation_status"])
-        validation_status["explanation_source"] = explanation_source
-        validation_status["claim_verification"] = claim_verification
-        validation_status.update(slm_meta)
-        return {
-            "patient_id": patient_id,
-            "type": "what_if",
-            "text": explanation,
-            "action": intent,
-            "report": result["scenario"]["report"],
-            "scenario_id": result["scenario_id"],
-            "chart_id": result["chart_id"],
-            "validation_status": validation_status,
-        }
-    if action == "show_current":
-        state = _state(patient_id)
-        report = store.get_report(patient_id) or build_report(state)
-        theta = np.asarray(state.theta_mean, dtype=np.float64)
-        pressures = pressure_dict(*[float(x) for x in theta])
-        profile = _hemodynamic_profile(theta, pressures)
-        patient_ctx = _patient_clinical_context(patient_id)
-        deterministic_text = (
-            f"Current twin state ({profile['bp_category']}): "
-            f"{profile['SBP_mmhg']:.1f}/{profile['DBP_mmhg']:.1f} mmHg "
-            f"(MAP {profile['MAP_mmhg']:.1f}, PP {profile['PP_mmhg']:.1f} mmHg), "
-            f"HR {profile['HR_bpm']:.1f} bpm, CO {profile['CO_l_per_min']:.2f} L/min. "
-            f"Windkessel profile: R {profile['R_mmhg_s_per_ml']:.2f} mmHg*s/mL "
-            f"({profile['resistance_category'].replace('_', ' ')}), "
-            f"C {profile['C_ml_per_mmhg']:.2f} mL/mmHg "
-            f"({profile['compliance_category'].replace('_', ' ')})."
-        )
-        v_status: Dict[str, Any] = {"deterministic": "True"}
-        client = _ollama_client()
-        text_out = deterministic_text
-        if router_error is not None:
-            v_status["explanation_source"] = "deterministic_fallback"
-            v_status["claim_verification"] = "error"
-            v_status["llm_error"] = router_error
-        elif client is not None and hasattr(client, "generate"):
-            try:
-                from agents.agent_one import AgentOne
-                from app.services.claim_verifier import fact_numbers_from_text
-
-                summary_payload: Dict[str, Any] = {
-                    "hypothetical": False,
-                    "hemodynamics": profile,
-                    "patient_context": patient_ctx,
-                    "summary": report.get("summary", ""),
-                }
-                candidate = AgentOne(client).write_initial_report(summary_payload)
-                ok, violations = verify_numeric_claims(candidate, {
-                    **summary_payload,
-                    "model_terms": [1, 2],
-                    "summary_numbers": (
-                        fact_numbers_from_text(summary_payload["summary"])
-                        + fact_numbers_from_text(deterministic_text)
-                    ),
-                })
-                if ok and candidate:
-                    text_out = candidate
-                    v_status["explanation_source"] = getattr(client, "provider_name", "ollama")
-                    v_status["claim_verification"] = "passed"
-                else:
-                    v_status["explanation_source"] = "deterministic_fallback"
-                    v_status["claim_verification"] = "claim_verification_failed"
-                    v_status["claim_violations"] = list(violations[:6])
-            except Exception as exc:
-                v_status["explanation_source"] = "deterministic_fallback"
-                v_status["claim_verification"] = "error"
-                v_status["llm_error"] = str(exc)[:180]
-        return {
-            "patient_id": patient_id,
-            "type": "show_current",
-            "text": text_out,
-            "action": intent,
-            "report": report,
-            "validation_status": v_status,
-        }
-    if action == "list_options":
-        return {
-            "patient_id": patient_id,
-            "type": "list_options",
-            "text": "Supported hypothetical parameters: " + ", ".join(
-                sorted(SUPPORTED_PARAMETERS)),
-            "action": intent,
-            "report": None,
-            "validation_status": {"deterministic": "True"},
-        }
-    if action == "reset":
-        ensure_identity_schema()
-        now = time.time()
-        with session_scope() as session:
-            for row in session.scalars(
-                    select(AssistantScenarioRow)
-                    .where(AssistantScenarioRow.patient_id == patient_id)
-                    .where(AssistantScenarioRow.deleted_at.is_(None))):
-                row.status = "deleted"
-                row.deleted_at = now
-                row.updated_at = now
-        return {"patient_id": patient_id, "type": "reset",
-                "text": "Scenario reset; active what-if scenarios were cleared.",
-                "action": intent, "report": None,
-                "validation_status": {"deterministic": "True"}}
+            if exc.status_code in (401, 403):
+                raise
+            return reply("defer", _stage_error_message(exc), action=intent)
+        status["simulation_mode"] = result["simulation_mode"]
+        body = result["explanation"] if include_explanation else " ".join(result["warnings"])
+        return reply("what_if", body, action=intent, report=result["scenario"]["report"],
+                     scenario_id=result["scenario_id"], chart_id=result["chart_id"])
     if action == "clarify":
-        return {"patient_id": patient_id, "type": "clarify",
-                "text": intent["message"], "action": intent,
-                "report": None,
-                "validation_status": {"deterministic": "True"}}
-    return {"patient_id": patient_id, "type": "unsupported",
-            "text": intent.get("message") or UNSUPPORTED_MESSAGE,
-            "action": intent, "report": None,
-            "validation_status": {"deterministic": "True"}}
+        if (use_language_parser and has_active_consent(patient)
+                and intent.get("allow_parser", True)
+                and not BANNED_TEXT.search(clean) and _SIMULATION.search(clean.lower())):
+            try:
+                candidate, status["parser"] = _parse_proposal(clean, patient_id)
+            except Exception:
+                candidate, status["parser"] = None, "unavailable"
+            if candidate:
+                return reply("clarify", "Check the proposed parameters, values and direction before submitting.",
+                             action={"action": "clarify", "proposal": candidate, "requires_confirmation": True})
+        return reply("clarify", intent["message"], action=intent)
+    return reply("unsupported", UNSUPPORTED_MESSAGE, action=intent)
 
 
 def validate_action(principal: Principal, patient_id: str,
                     action: Dict[str, Any]) -> Dict[str, Any]:
     require_patient_access(principal, patient_id, scope="write")
+    if action.get("combine_with_previous"):
+        return {"patient_id": patient_id, "valid": False, "action": action,
+                "errors": [{"code": "baseline_required", "message": "Select an explicit scenario ID."}],
+                "warnings": []}
     if action.get("action") != "what_if":
         return {"patient_id": patient_id, "valid": True, "action": action,
                 "errors": [], "warnings": []}

@@ -12,7 +12,6 @@ import secrets
 import time
 from typing import Any, Dict, Optional
 
-import numpy as np
 from fastapi import Depends, FastAPI, Header, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
@@ -43,9 +42,9 @@ from app.routers import users as users_router
 from app.security.principal import Principal, get_principal
 from app.security.rbac import require_patient_access
 from app.services import assistant, uploads
+from app.services.care import care_for, with_care
 from app.services.observations import (
-    analysis_bundle as _analysis_bundle,
-    latest_validated_record as _latest_validated_record,
+    auto_fuse_observation,
     refresh_analysis as _refresh_analysis,
 )
 from app.store import store
@@ -58,18 +57,47 @@ from deployment.health import (
 from ehr.pipeline import compile_ehr_record
 from ehr.prior_builder import PriorBuildError, build_ehr_prior
 from ehr.schemas import EhrRecord
-from fusion.bayesian_fusion import fuse
-from physiology.numerical_windkessel import is_plausible, pressure_dict
-from sensor.feature_extraction import FEATURE_NAMES
+from ehr.validation import validate_value
 from twin.prognosis import assess as assess_prognosis
-from twin.sensor_observation import (
-    ObservationError,
-    features_and_prior_to_theta,
-)
-from twin.state_schema import EHRUpdateEvent, Prior, State
+from twin.sensor_observation import ObservationError
+from twin.state_schema import EHRUpdateEvent, State
 
 API_VERSION = "cardiotwin-api-v1"
 STAGES = ("ehr", "sensor", "fusion", "twin", "analysis", "store")
+
+
+def _check_record(record):
+    # Applies to structured, OCR and compatibility records before changing state.
+    existing = store.get_record(record["record_id"])
+    if existing and existing["patient_id"] != record["patient_id"]:
+        raise StageError("ehr", "record_conflict", "Record ID is unavailable.", 409)
+    ts = record["measurement_timestamp"]
+    if not 0 < ts <= time.time():
+        raise StageError("ehr", "invalid_time", "Supply a past or current measurement time.", 422)
+    values = record["static"]
+    for key in ("sbp", "dbp", "heart_rate", "age"):
+        if key in values and not validate_value(key, values[key])[0]:
+            raise StageError("ehr", "invalid_vital", f"Check {key} before resubmitting.", 422)
+    if "sbp" in values and "dbp" in values and values["sbp"] <= values["dbp"]:
+        raise StageError("ehr", "invalid_vital", "SBP must exceed DBP. Check the entry.", 422)
+
+
+def _save_record(out, care=None):
+    _check_record(out)
+    if care and care.get("bp_source") and not {"sbp", "dbp"} <= out["static"].keys():
+        raise StageError("ehr", "invalid_vital", "Check both numeric cuff readings.", 422)
+    if care:
+        out["care_context"] = care
+    out["intake_status"] = "saved"
+    out["bp_prior_status"] = {
+        "validated": "eligible", "needs_review": "review", "rejected": "insufficient_vitals",
+    }[out["status"]]
+    store.put_record(out)
+    _record_event(out)
+    if care:
+        plan = care_for(out["patient_id"])
+        return {**out, "care_review": plan["review"], "next_action": plan["next_action"]}
+    return out
 
 
 def _record_event(record: Dict[str, Any]) -> None:
@@ -81,6 +109,17 @@ def _record_event(record: Dict[str, Any]) -> None:
     if any(isinstance(event, EHRUpdateEvent)
            and event.session_id == record_id
            for event in store.get_twin_events(patient_id)):
+        return
+    state = store.get_twin_state(patient_id)
+    if state and record["measurement_timestamp"] < state["last_updated"]:
+        # A late document belongs in its original place in the care timeline.
+        # Never move the live filter backwards or refresh its clock artificially.
+        cached = store.get_prior(patient_id)
+        if not cached or cached["timestamp"] < record["measurement_timestamp"]:
+            try:
+                store.put_prior(patient_id, record_id, build_ehr_prior(record).to_dict())
+            except PriorBuildError:
+                pass
         return
     event = EHRUpdateEvent(
         patient_id=patient_id,
@@ -128,9 +167,16 @@ def _compile(payload: EhrRecordRequest) -> Dict[str, Any]:
         raise StageError("ehr", "intake_mode_conflict",
                          "supply exactly one intake mode: structured_static "
                          "or OCR text, not both", 422)
-    if not has_structured and not has_ocr:
+    care = (payload.care_context.model_dump(mode="json", exclude_none=True)
+            if payload.care_context is not None else {})
+    if care.get("bp_source") and not {"sbp", "dbp"} <= set(payload.structured_static or {}):
+        raise StageError("ehr", "cuff_pair_required",
+                         "A cuff source needs structured SBP and DBP in this same record.", 422)
+    if payload.measurement_timestamp is not None and not 0 < payload.measurement_timestamp <= time.time():
+        raise StageError("ehr", "invalid_time", "Supply a past or current measurement time.", 422)
+    if not has_structured and not has_ocr and not care:
         raise StageError("ehr", "intake_mode_required",
-                         "supply structured_static or OCR text", 422)
+                         "supply structured_static, OCR text or care_context", 422)
     try:
         record = compile_ehr_record(
             patient_id=payload.patient_id,
@@ -140,21 +186,21 @@ def _compile(payload: EhrRecordRequest) -> Dict[str, Any]:
             tesseract_conf=payload.tesseract_conf,
             easyocr_text=payload.easyocr_text,
             easyocr_conf=payload.easyocr_conf,
-            structured_static=payload.structured_static,
+            structured_static=None if has_ocr else (payload.structured_static or {}),
             context=payload.context,
             source=payload.source,
         )
     except ValueError as exc:
         raise StageError("ehr", "record_compile_failed", str(exc), 422) from exc
-    out = record.to_dict()
-    store.put_record(out)
-    _record_event(out)
-    return out
+    return _save_record(record.to_dict(), care)
 
 
 def _prior_for(patient_id: str, record: Optional[Dict[str, Any]],
                record_id: Optional[str]) -> Optional[Dict[str, Any]]:
     if record is not None:
+        if record.get("status") != "validated":
+            raise StageError("ehr", "prior_blocked",
+                             "The BP prior requires a complete reviewed record.", 422)
         try:
             prior = build_ehr_prior(record)
         except PriorBuildError as exc:
@@ -166,7 +212,7 @@ def _prior_for(patient_id: str, record: Optional[Dict[str, Any]],
         return out
     if record_id is not None:
         stored = store.get_record(record_id)
-        if stored is None:
+        if stored is None or stored.get("patient_id") != patient_id:
             raise StageError("ehr", "record_not_found",
                              f"record {record_id!r} not found", 404)
         prior = _prior_for(patient_id, stored, None)
@@ -190,7 +236,9 @@ def _validated_record(raw: Dict[str, Any],
             "ehr", "patient_mismatch",
             f"record belongs to {record.patient_id!r}, not {expected_patient!r}",
             422)
-    return record.to_dict()
+    out = record.to_dict()
+    _check_record(out)
+    return out
 
 
 def _sensor_for(patient_id: str, req: FusionRequest) -> Dict[str, Any]:
@@ -229,7 +277,7 @@ def _fusion(patient_id: str, req: FusionRequest,
               if req.record is not None else None)
     if record is None and req.record_id is not None:
         record = store.get_record(req.record_id)
-        if record is None:
+        if record is None or record.get("patient_id") != patient_id:
             raise StageError("ehr", "record_not_found",
                              f"record {req.record_id!r} not found", 404)
     if record is not None:
@@ -255,15 +303,15 @@ def _fusion(patient_id: str, req: FusionRequest,
 
     now = float(req.timestamp if req.timestamp is not None else time.time())
 
-    # Binary uploads and previously observed windows use the event twin as
-    # the canonical state path. Precomputed payloads remain compatibility-only.
+    # Score the requested capture. Never assimilate it a second time on /predict.
     if req.sensor is None:
         if req.sensor_upload_id is not None or req.observation_id is not None:
             sensor = _sensor_for(patient_id, req)
         else:
             twin_state = store.get_twin_state(patient_id)
             if (twin_state is not None and prior is None and
-                    record is None and req.record_id is None):
+                    record is None and req.record_id is None and
+                    store.latest_observation(patient_id) is None):
                 state = State.from_dict(twin_state)
                 source_record = record or {}
                 bundle = _refresh_analysis(patient_id, state, source_record)
@@ -292,113 +340,15 @@ def _fusion(patient_id: str, req: FusionRequest,
     else:
         sensor = req.sensor.model_dump()
 
-    if prior is None:
-        provenance = {
-            "mode": "sensor_only",
-            "model": "cardiosynx_sensor.ckpt",
-        }
-        if prior_fallback_reason:
-            provenance["ehr_prior_skipped"] = prior_fallback_reason
-        fused = {
-            "mean": np.asarray(sensor["theta_mean"], dtype=np.float64).tolist(),
-            "covariance": np.asarray(sensor["theta_cov"], dtype=np.float64).tolist(),
-            "quality": float(sensor["quality"]),
-            "version": "sensor_only",
-            "provenance": provenance,
-            "notes": ["sensor_only"],
-        }
-    else:
-        try:
-            result = fuse(
-                np.asarray(prior["mean"], dtype=np.float64),
-                np.asarray(prior["covariance"], dtype=np.float64),
-                float(prior["quality"]),
-                np.asarray(sensor["theta_mean"], dtype=np.float64),
-                np.asarray(sensor["theta_cov"], dtype=np.float64),
-                float(sensor["quality"]),
-                provenance={"prior_version": prior.get("version"),
-                            "prior_source": prior.get("source"),
-                            "sensor_source": sensor.get("source")},
-            )
-        except ValueError as exc:
-            raise StageError("fusion", "fusion_failed", str(exc), 422) from exc
-        fused = result.to_dict()
-        if req.model == "cardiosynx" and "features" in sensor:
-            try:
-                feature_values = [sensor["features"][name]
-                                  for name in FEATURE_NAMES]
-                cardiosynx_mean = features_and_prior_to_theta(
-                    feature_values,
-                    prior["mean"],
-                    prior["covariance"],
-                    prior["quality"],
-                )
-            except (KeyError, ObservationError, TypeError, ValueError) as exc:
-                raise StageError(
-                    "fusion", "cardiosynx_prediction_failed", str(exc),
-                    422) from exc
-            fused["mean"] = cardiosynx_mean.tolist()
-            fused["provenance"] = {
-                **fused.get("provenance", {}),
-                "mode": "cardiosynx_prior_aware",
-                "model": "cardiosynx.ckpt",
-            }
-            fused.setdefault("notes", []).append(
-                "CardioSynx predicted theta from ECG/PPG features and the "
-                "EHR prior; Bayesian covariance is retained for uncertainty.")
-
-    mean = np.asarray(fused["mean"], dtype=np.float64)
-    cov = np.asarray(fused["covariance"], dtype=np.float64)
-    pressures = pressure_dict(float(mean[0]), float(mean[1]),
-                              float(mean[2]), float(mean[3]))
-    plausible = is_plausible(np.array([pressures["SBP"], pressures["DBP"],
-                                       pressures["MAP"], pressures["PP"]]))
-
-    prior_obj = None
-    if prior is not None:
-        prior_obj = Prior(
-            mean=np.asarray(prior["mean"], dtype=np.float64),
-            cov=np.asarray(prior["covariance"], dtype=np.float64),
-            quality=float(prior["quality"]),
-            version=str(prior.get("version") or "ehr-prior-v1"),
-            timestamp=float(prior.get("timestamp") or now),
-            source=str(prior.get("source") or "ehr"),
-        )
-    if req.model == "cardiosynx" and prior is not None and "features" in sensor:
-        model_version = "cardiosynx.ckpt"
-    elif req.model == "bayesian" and prior is not None:
-        model_version = "bayesian-fusion-v1"
-    else:
-        model_version = "cardiosynx_sensor.ckpt"
-    state = State(
-        patient_id=patient_id, theta_mean=mean, theta_cov=cov,
-        last_updated=now, prior=prior_obj, model_version=model_version)
-
-    if record is None and prior is not None:
-        record = _latest_validated_record(patient_id, prior.get("record_id"))
-    bundle = _analysis_bundle(
-        patient_id, state,
-        rule_derived=(record or {}).get("ehr_derived") or {},
-        static=(record or {}).get("static") or {})
-    report = bundle["report"]
-
-    fusion_out = dict(fused)
-    fusion_out["pressures"] = pressures
-    fusion_out["plausible"] = bool(plausible)
-    fusion_out["patient_id"] = patient_id
-    fusion_out["timestamp"] = now
-    store.put_fusion(patient_id, fusion_out)
-    store.put_report(patient_id, report)
-
+    try:
+        result = auto_fuse_observation(
+            patient_id, sensor, prior=prior, record=record, model=req.model,
+            timestamp=now, use_cached_prior=False, skipped_reason=prior_fallback_reason)
+    except (ValueError, KeyError, TypeError, ObservationError) as exc:
+        raise StageError("fusion", "fusion_failed", str(exc), 422) from exc
+    result["report"] = with_care(result["report"], care_for(patient_id))
     return {
-        "api_version": API_VERSION,
-        "patient_id": patient_id,
-        "fusion": fusion_out,
-        "pressures": pressures,
-        "plausible": bool(plausible),
-        "report": report,
-        "twin_state": bundle["twin_state"],
-        "prognosis": bundle["prognosis"],
+        "api_version": API_VERSION, "patient_id": patient_id, **result,
         "validation_status": {"deterministic": "True"},
     }
 
@@ -413,6 +363,7 @@ def create_app() -> FastAPI:
             allow_origins=list(settings.cors_origins),
             allow_methods=["*"],
             allow_headers=["*"],
+            expose_headers=["X-Content-SHA256", "Content-Disposition", "Retry-After"],
             allow_credentials=False,
         )
 
@@ -515,10 +466,7 @@ def create_app() -> FastAPI:
                     source="ehr_upload")
             except ValueError as exc:
                 raise StageError("ehr", "record_compile_failed", str(exc), 422) from exc
-            out = record.to_dict()
-            store.put_record(out)
-            _record_event(out)
-            return out
+            return _save_record(record.to_dict())
 
         try:
             payload = EhrRecordRequest.model_validate(await request.json())
@@ -537,7 +485,7 @@ def create_app() -> FastAPI:
         patient_id = payload.patient_id
         if record is None and payload.record_id is not None:
             record = store.get_record(payload.record_id)
-            if record is None:
+            if record is None or (patient_id and record.get("patient_id") != patient_id):
                 raise StageError("ehr", "record_not_found",
                                  f"record {payload.record_id!r} not found", 404)
         if record is None:
@@ -545,7 +493,10 @@ def create_app() -> FastAPI:
                              "supply record or record_id", 422)
         patient_id = patient_id or record.get("patient_id")
         require_patient_access(principal, patient_id, scope="write")
-        if payload.record is not None:
+        if record.get("status") != "validated":
+            raise StageError("ehr", "prior_blocked",
+                             "The BP prior requires a complete reviewed record.", 422)
+        if payload.record is not None and store.get_record(record["record_id"]) is None:
             store.put_record(record)
         _record_event(record)
         try:
@@ -574,6 +525,11 @@ def create_app() -> FastAPI:
             result.pop("report", None)
         return result
 
+    @app.get("/patients/{patient_id}/care-plan", dependencies=auth)
+    def patient_care_plan(patient_id: str, principal: Principal = Depends(get_principal)):
+        require_patient_access(principal, patient_id, scope="read")
+        return {"patient_id": patient_id, **care_for(patient_id)}
+
     @app.get("/patients/{patient_id}/analysis", dependencies=auth)
     def patient_analysis(patient_id: str,
                          principal: Principal = Depends(get_principal)):
@@ -585,11 +541,14 @@ def create_app() -> FastAPI:
                              "no report yet: call /predict first", 404)
         events = store.get_twin_events(patient_id)
         prognosis = assess_prognosis(events)
+        plan = care_for(patient_id)
         return {
             "api_version": API_VERSION,
             "patient_id": patient_id,
-            "report": report,
+            "report": with_care(report, plan),
             "twin_state": state,
+            "care_plan": plan,
+            "state_kind": "longitudinal_filter",
             "event_count": len(events),
             "prognosis": prognosis,
             "validation_status": {"deterministic": "True"},
