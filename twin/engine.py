@@ -17,11 +17,9 @@ convenience: counting a cuff reading once as a prior and again as an
 observation would double-count the same information
 (EVENT_TWIN_ARCHITECTURE.md, "Cuff rule").
 
-LAYER 1 FIRST
-The twin's state can only be seeded from a Layer-1 prior, so the first
-event for a patient must be an ehr_update or a cuff_event. Sensor and
-medication events before any record are rejected rather than silently
-inventing a prior for a patient nobody has described.
+INITIALIZATION
+A calibrated EHR or cuff prior, or an accepted sensor estimate, can
+initialize the state. Legacy raw windows still require an existing state.
 
 DETERMINISM
 No RNG, no wall clock, no I/O in the update path: every timestamp comes
@@ -41,6 +39,7 @@ from twin.state_schema import (
     EHRUpdateEvent,
     Event,
     MedicationEvent,
+    SensorEstimateEvent,
     SensorWindowEvent,
     State,
     state_from_prior,
@@ -73,6 +72,7 @@ class TwinEngine:
         EHRUpdateEvent: "_apply_ehr",
         CuffEvent: "_apply_cuff",
         SensorWindowEvent: "_apply_sensor",
+        SensorEstimateEvent: "_apply_estimate",
         MedicationEvent: "_apply_medication",
     }
 
@@ -119,13 +119,15 @@ class TwinEngine:
                 f"unsupported event type {event.event_type!r} for the "
                 "hypertension twin")
 
-        if self.state is None:
-            # Layer 1 only: there is nothing else that could seed a state.
+        if self.state is None and isinstance(event, SensorEstimateEvent):
+            state = State(patient_id=self.patient_id, last_updated=event.timestamp,
+                          theta_mean=event.theta_mean, theta_cov=event.theta_cov,
+                          model_version="cardiosynx_sensor.ckpt")
+        elif self.state is None:
             if not isinstance(event, (EHRUpdateEvent, CuffEvent)):
                 raise ValueError(
-                    "the twin's first event must be an ehr_update or a "
-                    "cuff_event -- a state can only be seeded from a "
-                    "Layer-1 prior, not invented from a sensor window")
+                    "the twin's first event must be an ehr_update, a "
+                    "cuff_event or an accepted sensor_estimate")
             state = self._seed(event)
         else:
             state = state_filter.predict_to(self.state, event.timestamp)
@@ -184,6 +186,11 @@ class TwinEngine:
         return state_filter.update_prior(state, prior, event.timestamp)
 
     # -- Layer 2 ----------------------------------------------------------
+    def _apply_estimate(self, state: State, event: SensorEstimateEvent) -> State:
+        self.last_window_quality = event.quality["feature_quality"]
+        return state_filter.update_sensor(state, event.theta_mean, event.theta_cov,
+                                          timestamp=event.timestamp)
+
     def _apply_sensor(self, state: State, event: SensorWindowEvent) -> State:
         try:
             theta, obs_cov, quality = sensor_observation.observe(

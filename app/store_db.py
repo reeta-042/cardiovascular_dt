@@ -113,7 +113,8 @@ class DatabasePatientStore:
                 row.payload = record
             self._audit_row(session, patient_id, "ehr_record", {
                 "record_id": record_id,
-                "record": record,
+                "status": record.get("status"),
+                "source": record.get("source"),
             })
 
     def get_record(self, record_id: str) -> Optional[Dict[str, Any]]:
@@ -131,7 +132,9 @@ class DatabasePatientStore:
             patient.updated_at = time.time()
             self._audit_row(session, patient_id, "ehr_prior", {
                 "record_id": record_id,
-                "prior": prior,
+                "quality": prior.get("quality"),
+                "version": prior.get("version"),
+                "inputs_used": prior.get("inputs_used"),
             })
 
     def get_prior(self, patient_id: str,
@@ -202,10 +205,24 @@ class DatabasePatientStore:
             patient = self._patient(session, patient_id)
             observations = list(patient.observations or [])
             observations.append(obs)
-            patient.observations = observations[-50:]
+            observations = observations[-50:]
+            # Retain synchronized 30 s waveform_preview on the 5 most recent
+            # captures so Neon/Postgres patient rows stay compact.
+            cutoff_idx = max(0, len(observations) - 5)
+            for idx in range(cutoff_idx):
+                item = observations[idx]
+                if isinstance(item, dict) and item.get("waveform_preview"):
+                    trimmed = dict(item)
+                    trimmed["has_waveform_preview"] = True
+                    trimmed.pop("waveform_preview", None)
+                    observations[idx] = trimmed
+            patient.observations = observations
             patient.updated_at = time.time()
             self._audit_row(session, patient_id, "sensor_observation", {
-                "observation": obs,
+                "observation_id": obs.get("observation_id"),
+                "source": obs.get("source"),
+                "quality": obs.get("quality"),
+                "duration_seconds": obs.get("duration_seconds"),
             })
 
     def latest_observation(self, patient_id: str) -> Optional[Dict[str, Any]]:
@@ -215,7 +232,8 @@ class DatabasePatientStore:
             if patient is None:
                 return None
             observations = patient.observations or []
-            return copy.deepcopy(observations[-1]) if observations else None
+            latest = next((row for row in reversed(observations) if not row.get("historical")), None)
+            return copy.deepcopy(latest)
 
     def get_observation(self, patient_id: str,
                         observation_id: str) -> Optional[Dict[str, Any]]:
@@ -244,8 +262,10 @@ class DatabasePatientStore:
         with session_scope() as session:
             rows = session.query(ClinicalRecordRow).filter(
                 ClinicalRecordRow.patient_id == patient_id,
-            ).order_by(ClinicalRecordRow.id.desc()).limit(limit).offset(
-                offset).all()
+            ).order_by(
+                ClinicalRecordRow.created_at.desc(),
+                ClinicalRecordRow.record_id.desc(),
+            ).limit(limit).offset(offset).all()
             return [copy.deepcopy(row.payload) for row in rows]
 
     def put_fusion(self, patient_id: str, fusion: Dict[str, Any]) -> None:
@@ -254,7 +274,9 @@ class DatabasePatientStore:
             patient.last_fusion = fusion
             patient.updated_at = time.time()
             self._audit_row(session, patient_id, "fusion_result", {
-                "fusion": fusion,
+                "version": fusion.get("version"),
+                "mode": (fusion.get("provenance") or {}).get("mode") if isinstance(fusion.get("provenance"), dict) else None,
+                "quality": fusion.get("quality"),
             })
 
     def get_fusion(self, patient_id: str) -> Optional[Dict[str, Any]]:
@@ -269,8 +291,12 @@ class DatabasePatientStore:
             patient = self._patient(session, patient_id)
             patient.last_report = report
             patient.updated_at = time.time()
+            pressures = report.get("pressure") if isinstance(report.get("pressure"), dict) else {}
             self._audit_row(session, patient_id, "analysis_report", {
-                "report": report,
+                "model_version": report.get("model_version"),
+                "sbp": (pressures.get("SBP") or {}).get("value") if isinstance(pressures.get("SBP"), dict) else None,
+                "dbp": (pressures.get("DBP") or {}).get("value") if isinstance(pressures.get("DBP"), dict) else None,
+                "generated_from_timestamp": report.get("generated_from_timestamp"),
             })
 
     def get_report(self, patient_id: str) -> Optional[Dict[str, Any]]:

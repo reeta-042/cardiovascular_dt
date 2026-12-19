@@ -14,8 +14,12 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
+import queue
 import re
+import threading
+import time
 import urllib.error
 import urllib.request
 from urllib.parse import urlparse
@@ -74,6 +78,8 @@ class LLMClient:
 
 class OllamaClient(LLMClient):
     """Talks to a LOCAL Ollama server over its /api/chat endpoint."""
+
+    provider_name = "ollama"
 
     def __init__(self, model: str = OLLAMA_MODEL, base_url: str = OLLAMA_URL,
                  timeout: float = 120.0, allow_remote: bool = False):
@@ -162,6 +168,438 @@ class OllamaClient(LLMClient):
             raise LLMUnavailable(
                 f"could not reach Ollama at {self.base_url} ({e}). Is it running? "
                 "Start it with `ollama serve`.") from e
+
+
+class OpenAICompatibleClient(LLMClient):
+    """Talks to a hosted OpenAI-compatible chat/completions API (e.g. Qwen DashScope)."""
+
+    provider_name = "llm_api"
+
+    def __init__(
+        self,
+        api_key: str,
+        model: str = "qwen-plus",
+        base_url: str = "https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
+        timeout: float = 15.0,
+    ):
+        if not api_key or not str(api_key).strip():
+            raise ValueError("LLM_API_KEY must be set for OpenAICompatibleClient")
+        self.api_key = str(api_key).strip()
+        self.model = model
+        cleaned = base_url.rstrip("/")
+        self.endpoint = (
+            cleaned if cleaned.endswith("/chat/completions")
+            else f"{cleaned}/chat/completions"
+        )
+        self.timeout = float(timeout)
+        self._json_schema_unsupported = False
+        self._reasoning_mode = "none" if "qwen3" in self.model.lower() else None
+
+    def _post(self, payload: dict) -> dict:
+        req = urllib.request.Request(
+            self.endpoint,
+            data=json.dumps(payload).encode("utf-8"),
+            headers={
+                "Content-Type": "application/json",
+                "Authorization": f"Bearer {self.api_key}",
+                "User-Agent": "CardioTwin/1.0",
+            },
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+
+    def _post_with_reasoning_fallback(self, payload: dict) -> dict:
+        modes = (
+            [self._reasoning_mode, "low", None]
+            if self._reasoning_mode == "none"
+            else ([self._reasoning_mode, None] if self._reasoning_mode else [None])
+        )
+        seen = []
+        for m in modes:
+            if m not in seen:
+                seen.append(m)
+        last_exc: Exception | None = None
+        for idx, mode in enumerate(seen):
+            body = dict(payload)
+            if mode is not None:
+                body["reasoning_effort"] = mode
+            try:
+                return self._post(body)
+            except urllib.error.HTTPError as exc:
+                last_exc = exc
+                detail = self._http_error_detail(exc)
+                exc._cached_detail = detail  # type: ignore[attr-defined]
+                if (exc.code == 400 and mode is not None
+                        and idx < len(seen) - 1
+                        and "reasoning" in detail.lower()):
+                    self._reasoning_mode = seen[idx + 1]
+                    continue
+                raise
+        raise last_exc  # pragma: no cover
+
+    @staticmethod
+    def _http_error_detail(exc: urllib.error.HTTPError) -> str:
+        cached = getattr(exc, "_cached_detail", None)
+        if cached is not None:
+            return cached
+        try:
+            raw = exc.read().decode("utf-8", errors="ignore").strip()
+        except Exception:
+            raw = ""
+        detail = f"HTTP {exc.code}: {raw[:160]}" if raw else f"HTTP {exc.code}"
+        exc._cached_detail = detail  # type: ignore[attr-defined]
+        return detail
+
+    @staticmethod
+    def _strip_thinking(text: str) -> str:
+        # Reasoning models (e.g. Qwen3) may emit <think>...</think> blocks.
+        cleaned = re.sub(r"<think>.*?</think>", "", text, flags=re.DOTALL)
+        return cleaned.strip()
+
+    @classmethod
+    def _extract_content(cls, data: dict) -> str:
+        choices = data.get("choices") or []
+        if not choices:
+            raise ValueError("missing choices in LLM API response")
+        content = (choices[0].get("message") or {}).get("content")
+        if isinstance(content, list):
+            content = "".join(
+                str(part.get("text", ""))
+                for part in content if isinstance(part, dict)
+            )
+        if not isinstance(content, str) or not content.strip():
+            raise ValueError("empty content in LLM API response")
+        stripped = cls._strip_thinking(content)
+        if not stripped:
+            raise ValueError("empty content after stripping thinking tokens")
+        return stripped
+
+    def complete_json(self, system: str, messages: list, schema: dict) -> str:
+        base_messages = [{"role": "system", "content": system}] + list(messages)
+        attempts = []
+        if not self._json_schema_unsupported:
+            attempts.append({
+                "model": self.model,
+                "messages": base_messages,
+                "temperature": 0,
+                "max_tokens": 1024,
+                "response_format": {
+                    "type": "json_schema",
+                    "json_schema": {
+                        "name": "cardiotwin_intent",
+                        "strict": False,
+                        "schema": schema,
+                    },
+                },
+            })
+        attempts.extend([
+            {
+                "model": self.model,
+                "messages": base_messages,
+                "temperature": 0,
+                "max_tokens": 1024,
+                "response_format": {"type": "json_object"},
+            },
+            {
+                "model": self.model,
+                "messages": base_messages,
+                "temperature": 0,
+                "max_tokens": 1024,
+            },
+        ])
+        last_exc: Exception | None = None
+        for idx, payload in enumerate(attempts):
+            try:
+                return self._extract_content(
+                    self._post_with_reasoning_fallback(payload))
+            except urllib.error.HTTPError as exc:
+                last_exc = exc
+                if exc.code == 400 and idx < len(attempts) - 1:
+                    if not self._json_schema_unsupported and idx == 0:
+                        self._json_schema_unsupported = True
+                    continue
+                raise LLMUnavailable(
+                    f"LLM API returned {self._http_error_detail(exc)}") from exc
+            except (OSError, ValueError, KeyError, TypeError) as exc:
+                raise LLMUnavailable(f"LLM API request failed: {exc}") from exc
+        raise LLMUnavailable(f"LLM API returned HTTP 400: {last_exc}")
+
+    def generate(self, prompt: str, system: str = "", temperature: float = 0.2) -> str:
+        messages = []
+        if system:
+            messages.append({"role": "system", "content": system})
+        messages.append({"role": "user", "content": prompt})
+        payload = {
+            "model": self.model,
+            "messages": messages,
+            "temperature": temperature,
+            "max_tokens": 2048,
+        }
+        try:
+            return self._extract_content(
+                self._post_with_reasoning_fallback(payload))
+        except urllib.error.HTTPError as exc:
+            raise LLMUnavailable(
+                f"LLM API returned {self._http_error_detail(exc)}") from exc
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            raise LLMUnavailable(f"LLM API request failed: {exc}") from exc
+
+
+DEFAULT_GEMINI_MODEL = "gemini-4-hydrogen"
+
+
+class GeminiInteractionsClient(LLMClient):
+    """Google Gemini Interactions API client (google-genai >= 3.8.0).
+
+    Always passes ``store=False`` so patient-derived clinical context is not
+    retained server-side.
+    """
+
+    provider_name = "gemini"
+
+    def __init__(
+        self,
+        api_key: str,
+        model: str = DEFAULT_GEMINI_MODEL,
+        timeout: float = 15.0,
+        thinking_level: str | None = None,
+    ):
+        if not api_key or not str(api_key).strip():
+            raise ValueError("GEMINI_API_KEY must be set for GeminiInteractionsClient")
+        self.api_key = str(api_key).strip()
+        self.model = str(model or DEFAULT_GEMINI_MODEL).strip()
+        self.timeout = max(2.0, float(timeout))
+        cleaned_level = str(thinking_level).strip().lower() if thinking_level else ""
+        is_gemini_4 = "gemini-4" in self.model.lower()
+        allowed_levels = ("low", "medium", "high", "xhigh") if is_gemini_4 else ("minimal", "low", "medium", "high", "xhigh")
+        if cleaned_level in allowed_levels:
+            self.thinking_level: str | None = cleaned_level
+        elif is_gemini_4:
+            # Gemini 4 Hydrogen/Neon default to "high" thinking latency server-side;
+            # default to "low" for responsive interactive clinical API calls.
+            self.thinking_level = "low"
+        else:
+            self.thinking_level = None
+        self._client = None
+
+    def _sdk_client(self):
+        if self._client is not None:
+            return self._client
+        try:
+            from google import genai
+        except ImportError as exc:
+            raise LLMUnavailable(
+                "google-genai SDK is not installed; install `google-genai>=3.8.0`"
+            ) from exc
+        http_options = {
+            "api_version": "v1beta",
+            "timeout": int(self.timeout * 1000),
+            # Disable multi-attempt SDK backoff loops (default max_retries=4)
+            # so callers fail over cleanly to deterministic mode within timeout.
+            "retry_options": {"attempts": 1},
+        }
+        try:
+            client = genai.Client(api_key=self.api_key, http_options=http_options)
+        except TypeError:
+            client = genai.Client(api_key=self.api_key)
+        except Exception:
+            client = genai.Client(api_key=self.api_key)
+        if not hasattr(client, "interactions"):
+            raise LLMUnavailable(
+                "installed google-genai SDK does not expose the Interactions API; "
+                "upgrade to `google-genai>=3.8.0`"
+            )
+        self._client = client
+        return client
+
+    def _create_with_deadline(self, client, kwargs: dict):
+        """Invoke ``client.interactions.create`` with a hard non-blocking deadline."""
+        result_q: queue.Queue = queue.Queue(maxsize=1)
+
+        def _worker():
+            try:
+                result_q.put((True, client.interactions.create(**kwargs)))
+            except Exception as exc:  # noqa: BLE001 - bridged back to caller thread
+                result_q.put((False, exc))
+
+        thread = threading.Thread(target=_worker, daemon=True)
+        thread.start()
+        try:
+            ok, payload = result_q.get(timeout=self.timeout + 1.5)
+        except queue.Empty as exc:
+            raise LLMUnavailable(
+                f"Gemini API timed out after {self.timeout:.0f}s (model={self.model})"
+            ) from exc
+        if ok:
+            return payload
+        raise payload
+
+    @staticmethod
+    def _extract_text(interaction) -> str:
+        text = getattr(interaction, "output_text", None)
+        if isinstance(text, str) and text.strip():
+            return text.strip()
+        parts: list[str] = []
+        for item in getattr(interaction, "outputs", None) or ():
+            t = getattr(item, "text", None)
+            if isinstance(t, str) and t:
+                parts.append(t)
+        if not parts:
+            for step in getattr(interaction, "steps", None) or ():
+                if getattr(step, "type", None) != "model_output":
+                    continue
+                for block in getattr(step, "content", None) or ():
+                    t = getattr(block, "text", None)
+                    if isinstance(t, str) and t:
+                        parts.append(t)
+        combined = "".join(parts).strip()
+        if not combined:
+            raise ValueError("empty text in Gemini interaction response")
+        return combined
+
+    def _generation_config(self, max_output_tokens: int) -> dict:
+        cfg: dict = {"max_output_tokens": int(max_output_tokens)}
+        if self.thinking_level:
+            cfg["thinking_level"] = self.thinking_level
+        return cfg
+
+    @staticmethod
+    def _format_messages(messages: list):
+        if len(messages) == 1 and isinstance(messages[0], dict):
+            return str(messages[0].get("content", ""))
+        formatted = []
+        for msg in messages:
+            if not isinstance(msg, dict):
+                continue
+            role = "user" if msg.get("role") == "user" else "model"
+            formatted.append({"role": role, "content": str(msg.get("content", ""))})
+        return formatted or ""
+
+    def _call_interaction(self, kwargs: dict) -> str:
+        client = self._sdk_client()
+        try:
+            try:
+                interaction = self._create_with_deadline(client, kwargs)
+            except Exception as first_exc:
+                err_low = str(first_exc).lower()
+                retried = dict(kwargs)
+                changed = False
+                if "automatic_continuation" in err_low and "automatic_continuation" in retried:
+                    retried.pop("automatic_continuation", None)
+                    changed = True
+                if (
+                    "schema" in err_low
+                    or "response_format" in err_low
+                    or "response_mime_type" in err_low
+                ) and ("response_format" in retried or "response_mime_type" in retried):
+                    retried.pop("response_format", None)
+                    retried.pop("response_mime_type", None)
+                    changed = True
+                if "thinking" in err_low and "thinking_level" in (retried.get("generation_config") or {}):
+                    gc = dict(retried["generation_config"])
+                    gc.pop("thinking_level", None)
+                    retried["generation_config"] = gc
+                    changed = True
+                if not changed:
+                    raise
+                interaction = self._create_with_deadline(client, retried)
+            return self._extract_text(interaction)
+        except LLMUnavailable:
+            raise
+        except Exception as exc:
+            raise LLMUnavailable(f"Gemini API request failed: {exc}") from exc
+
+    def complete_json(self, system: str, messages: list, schema: dict) -> str:
+        kwargs = {
+            "model": self.model,
+            "input": self._format_messages(messages),
+            "store": False,
+            "automatic_continuation": False,
+            "response_format": schema,
+            "response_mime_type": "application/json",
+            "generation_config": self._generation_config(2048),
+            "timeout": self.timeout,
+        }
+        if system:
+            kwargs["system_instruction"] = system
+        return self._call_interaction(kwargs)
+
+    def generate(self, prompt: str, system: str = "", temperature: float = 0.2) -> str:
+        del temperature  # Deprecated in Gemini 4 Interactions GenerationConfig.
+        kwargs = {
+            "model": self.model,
+            "input": prompt,
+            "store": False,
+            "automatic_continuation": False,
+            "generation_config": self._generation_config(4096),
+            "timeout": self.timeout,
+        }
+        if system:
+            kwargs["system_instruction"] = system
+        return self._call_interaction(kwargs)
+
+
+class FallbackLLMClient(LLMClient):
+    """Try ordered hosted LLM clients, failing over cleanly on LLMUnavailable.
+
+    Applies a short cooldown on a primary client that returns transient capacity
+    or timeout errors (503/429/timeout) so subsequent hops in the same user turn
+    route directly to the healthy backup without waiting twice.
+    """
+
+    def __init__(self, clients: list[LLMClient], primary_cooldown_s: float = 30.0):
+        if not clients:
+            raise ValueError("FallbackLLMClient requires at least one client")
+        self.clients = tuple(clients)
+        self.model = getattr(self.clients[0], "model", "")
+        self.primary_cooldown_s = max(0.0, float(primary_cooldown_s))
+        self._cooldown_until = 0.0
+        self._local = threading.local()
+
+    @property
+    def provider_name(self) -> str:
+        return str(
+            getattr(
+                self._local,
+                "last_provider",
+                getattr(self.clients[0], "provider_name", "llm_api"),
+            )
+        )
+
+    def _ordered(self) -> list[tuple[int, LLMClient]]:
+        indexed = list(enumerate(self.clients))
+        if len(indexed) > 1 and time.monotonic() < self._cooldown_until:
+            return indexed[1:] + indexed[:1]
+        return indexed
+
+    def _run(self, method: str, *args):
+        log = logging.getLogger("cardiotwin.llm")
+        errors: list[str] = []
+        for idx, client in self._ordered():
+            fn = getattr(client, method, None)
+            if fn is None:
+                continue
+            try:
+                out = fn(*args)
+                self._local.last_provider = getattr(client, "provider_name", "llm_api")
+                if idx == 0:
+                    self._cooldown_until = 0.0
+                return out
+            except LLMUnavailable as exc:
+                prov = getattr(client, "provider_name", type(client).__name__)
+                errors.append(f"{prov}: {exc}")
+                low = str(exc).lower()
+                if idx == 0 and any(tok in low for tok in ("503", "429", "timed out", "high demand", "unavailable")):
+                    self._cooldown_until = time.monotonic() + self.primary_cooldown_s
+                log.warning("LLM provider %s failed (%s); trying fallback", prov, str(exc)[:140])
+        raise LLMUnavailable(" | ".join(errors) or "no LLM provider available")
+
+    def complete_json(self, system: str, messages: list, schema: dict) -> str:
+        return self._run("complete_json", system, messages, schema)
+
+    def generate(self, prompt: str, system: str = "", temperature: float = 0.2) -> str:
+        return self._run("generate", prompt, system, temperature)
 
 
 class ScriptedClient(LLMClient):
@@ -305,7 +743,7 @@ def parse_llm_output(raw) -> tuple[dict | None, str | None]:
     """Returns (intent, None) or (None, reason). Never raises."""
     if not isinstance(raw, str):
         return None, "the reply was not text"
-    text = raw.strip()
+    text = re.sub(r"<think>.*?</think>", "", raw, flags=re.DOTALL).strip()
     if text.startswith("```"):
         text = re.sub(r"^```(?:json)?\s*|\s*```$", "", text).strip()
     try:

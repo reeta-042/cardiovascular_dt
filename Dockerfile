@@ -84,7 +84,8 @@ RUN mkdir -p /opt/easyocr \
 
 WORKDIR /app
 COPY --chown=cardiotwin:cardiotwin \
-    backbone_features_best.ckpt cardiosynx.ckpt deploy_feature_stats.npz \
+    cardiosynx_sensor.ckpt cardiosynx.ckpt deploy_feature_stats.npz \
+    cardiosynx_sensor_weights.npz cardiosynx_weights.npz \
     phi_M_surrogate.ckpt phi_M_norm_stats.npz /models/
 COPY --chown=cardiotwin:cardiotwin requirements.lock ./
 COPY --chown=cardiotwin:cardiotwin alembic.ini ./

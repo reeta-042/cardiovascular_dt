@@ -39,7 +39,7 @@ from training.models import FeatureBackbone, PriorAwareFeatureBackbone
 from training.train_prior_aware_model import _predict, _train
 
 FEATURE_STATS = "deploy_feature_stats.npz"
-SENSOR_CKPT = "backbone_features_best.ckpt"
+SENSOR_CKPT = "cardiosynx_sensor.ckpt"
 OUT_SENSOR_CKPT = "sensor_cohort.ckpt"
 OUT_CKPT = "prior_aware_cohort.ckpt"
 OUT_METRICS = "prior_aware_cohort_metrics.json"

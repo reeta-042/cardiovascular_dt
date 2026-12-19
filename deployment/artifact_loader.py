@@ -38,6 +38,10 @@ ARTIFACTS: Dict[str, Artifact] = {
         "sensor_backbone", settings.sensor_checkpoint, "mindspore_checkpoint",
         "research_only",
         "ECG/PPG features -> theta (fine-tuned on real held-out BP)"),
+    "sensor_weights": Artifact(
+        "sensor_weights", settings.sensor_weights_npz, "npz",
+        "research_only",
+        "Pure-NumPy exported weights for sensor_backbone (Render slim mode)"),
     "phi_M_surrogate": Artifact(
         "phi_M_surrogate", settings.phi_checkpoint, "mindspore_checkpoint",
         "research_only",
@@ -52,6 +56,10 @@ ARTIFACTS: Dict[str, Artifact] = {
         "cardiosynx", settings.cardiosynx_checkpoint,
         "mindspore_checkpoint", "synthetic_only",
         "CardioSynx paired ECG/PPG + EHR prior model"),
+    "cardiosynx_weights": Artifact(
+        "cardiosynx_weights", settings.cardiosynx_weights_npz,
+        "npz", "synthetic_only",
+        "Pure-NumPy exported weights for CardioSynx (Render slim mode)"),
 }
 
 _phi = None

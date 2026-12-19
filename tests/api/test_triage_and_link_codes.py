@@ -188,34 +188,33 @@ class LinkCodesAndTriageTests(unittest.TestCase):
             json={"full_name": "Tachycardia Patient"},
         ).json()["patient_id"]
 
-        # Inject reports into database for these patients
+        # Triage categories must be based on measured clinic BP, never the estimate.
         now = time.time()
+        for pid, sbp, dbp, hr in ((p1, 185, 125, 78), (p2, 134, 84, 70), (p3, 115, 75, 128)):
+            result = self.client.post("/ehr/records", headers=admin_headers, json={
+                "patient_id": pid, "measurement_timestamp": now,
+                "structured_static": {"sbp": sbp, "dbp": dbp, "heart_rate": hr,
+                                      "age": 57, "sex": "M"},
+                "care_context": {"bp_source": "clinic_cuff", "pregnant_or_postpartum": False}})
+            self.assertEqual(result.status_code, 201, result.text)
+        p4 = self.client.post(f"/hospitals/{hospital_id}/patients", headers=admin_headers,
+                              json={"full_name": "Estimate only"}).json()["patient_id"]
         with session_scope() as session:
-            row1 = session.get(PatientRow, p1)
-            row1.last_report = {
-                "generated_from_timestamp": now - 3600,
-                "pressure": {"SBP": {"value": 185.0}, "DBP": {"value": 125.0}, "MAP": {"value": 145.0}},
-                "theta": {"HR": {"value": 78.0}},
-            }
-            row2 = session.get(PatientRow, p2)
-            row2.last_report = {
-                "generated_from_timestamp": now - 7200,
-                "pressure": {"SBP": {"value": 134.0}, "DBP": {"value": 84.0}, "MAP": {"value": 100.0}},
-                "theta": {"HR": {"value": 70.0}},
-            }
-            row3 = session.get(PatientRow, p3)
-            row3.last_report = {
-                "generated_from_timestamp": now - 1800,
-                "pressure": {"SBP": {"value": 115.0}, "DBP": {"value": 75.0}, "MAP": {"value": 88.0}},
-                "theta": {"HR": {"value": 128.0}},
-            }
+            session.get(PatientRow, p4).last_report = {
+                "generated_from_timestamp": now,
+                "pressure": {"SBP": {"value": 185.0}, "DBP": {"value": 125.0}}}
 
         # 1. Fetch full triage list
         triage_res = self.client.get(f"/hospitals/{hospital_id}/triage", headers=admin_headers)
         self.assertEqual(triage_res.status_code, 200, triage_res.text)
         triage_data = triage_res.json()
 
-        self.assertGreaterEqual(triage_data["total_patients"], 3)
+        self.assertEqual(triage_data["total_patients"], 4)
+        by_id = {p["patient_id"]: p for p in triage_data["patients"]}
+        self.assertEqual(by_id[p1]["reading_source"], "clinic_cuff")
+        self.assertEqual(by_id[p4]["reading_source"], "research_estimate")
+        self.assertFalse(by_id[p4]["has_emergency_alert"])
+        self.assertEqual(by_id[p4]["risk_category"], "Unknown")
         self.assertEqual(triage_data["crisis_count"], 1)
         self.assertEqual(triage_data["stage_1_count"], 1)
         self.assertEqual(triage_data["normal_count"], 1)
@@ -249,6 +248,12 @@ class LinkCodesAndTriageTests(unittest.TestCase):
         self.assertEqual(crisis_list[0]["patient_id"], p1)
         self.assertEqual(crisis_list[0]["risk_category"], "Crisis")
         self.assertTrue(crisis_list[0]["has_emergency_alert"])
+        self.client.post("/ehr/records", headers=admin_headers, json={
+            "patient_id": p4, "care_context": {"symptoms": ["chest_pain"]}})
+        updated = self.client.get(f"/hospitals/{hospital_id}/triage?alert_only=true",
+                                  headers=admin_headers).json()["patients"]
+        self.assertEqual(next(p["review"] for p in updated if p["patient_id"] == p4),
+                         "emergency_symptoms")
 
 
 if __name__ == "__main__":

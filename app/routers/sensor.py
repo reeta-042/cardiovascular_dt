@@ -6,6 +6,7 @@ import uuid
 from typing import Any, Dict, Optional
 
 from fastapi import APIRouter, Depends, Request
+from fastapi.responses import JSONResponse
 
 from app.api_models import (
     SensorObservationResponse,
@@ -16,7 +17,7 @@ from app.db import session_scope
 from app.errors import StageError
 from app.persistence_models import DeviceRow, PatientRow
 from app.security.principal import Principal, get_principal
-from app.security.rbac import require_patient_access
+from app.security.rbac import has_active_consent, require_patient_access
 from app.services import observations, raw_store, uploads
 from deployment.config import settings
 from sensor.binary_packet import decode_packet, packet_sha256
@@ -69,6 +70,8 @@ async def _read_request(request: Request) -> tuple[bytes, Dict[str, Any]]:
     if len(data) > _limit():
         raise StageError("sensor", "packet_too_large",
                          f"packet exceeds {settings.max_upload_mb} MB", 413)
+    if request.headers.get("x-offline-capture") == "1":
+        meta["offline"] = True
     return data, meta
 
 
@@ -134,8 +137,23 @@ def _upload_response(row: Dict[str, Any],
         "ppg_count": row.get("ppg_count"),
         "capture_start_us": row.get("captured_at_us"),
         "quality": row.get("quality"),
+        "observation_id": result.get("observation_id"),
+        "processing_status": result.get("processing_status"),
+        "estimate_provenance": result.get("estimate_provenance"),
+        "historical": result.get("historical", False),
+        "fusion_mode": result.get("fusion_mode"),
+        "pressures": result.get("pressures"),
+        "hr_bpm": result.get("hr_bpm"),
+        "plausible": result.get("plausible"),
         "raw_retention": retention,
     }
+
+
+def _duplicate(row):
+    if row["status"] == "rejected":
+        raise StageError("sensor", row["error_code"], row["error_message"], 422,
+                         {"upload_id": row["upload_id"]})
+    return row, row.get("observation"), True
 
 
 def _process_packet(data: bytes, meta: Dict[str, Any],
@@ -153,11 +171,13 @@ def _process_packet(data: bytes, meta: Dict[str, Any],
         raise StageError("sensor", "device_mismatch",
                          "packet device_id does not match request device_id",
                          422)
-    require_patient_access(principal, patient_id, scope="write")
+    patient = require_patient_access(principal, patient_id, scope="write")
     _check_device(principal, packet, patient_id)
     hospital_id, consent_status, retention_policy = _patient_consent(patient_id)
 
     sha = packet_sha256(data)
+    if meta.get("offline") and (consent_status != "granted" or not has_active_consent(patient)):
+        raise StageError("sensor", "consent_required", "Check current patient consent.", 403)
     idem = meta.get("idempotency_key")
     if idem:
         previous = uploads.find_by_idempotency(idem)
@@ -166,10 +186,13 @@ def _process_packet(data: bytes, meta: Dict[str, Any],
                 raise StageError("sensor", "idempotency_conflict",
                                  "idempotency key belongs to another patient",
                                  409)
-            return previous, previous.get("observation"), True
+            if previous["packet_sha256"] != sha:
+                raise StageError("sensor", "idempotency_conflict",
+                                 "This key refers to a different capture.", 409)
+            return _duplicate(previous)
     previous = uploads.find_by_sha256(patient_id, sha)
     if previous is not None:
-        return previous, previous.get("observation"), True
+        return _duplicate(previous)
 
     upload_id = str(uuid.uuid4())
     base = {
@@ -215,28 +238,44 @@ def _process_packet(data: bytes, meta: Dict[str, Any],
                           "ppg_count": packet.metadata.ppg_count,
                           "upload_id": upload_id})
 
-    observation = observations.observe_patient(
-        patient_id, packet.ecg, packet.ppg,
-        fs=float(packet.metadata.sample_rate_hz),
-        packet_meta={
-            **packet_meta,
-            "upload_id": upload_id,
-            "packet_sha256": sha,
-            "duration_seconds": packet.duration_seconds,
-            "channels": [name for name, present in (
-                ("ecg", packet.metadata.has_ecg),
-                ("ppg", packet.metadata.has_ppg)) if present],
-        })
+    try:
+        observation = observations.observe_patient(
+            patient_id, packet.ecg, packet.ppg,
+            fs=float(packet.metadata.sample_rate_hz),
+            packet_meta={
+                **packet_meta,
+                "upload_id": upload_id,
+                "packet_sha256": sha,
+                "duration_seconds": packet.duration_seconds,
+                "channels": [name for name, present in (
+                    ("ecg", packet.metadata.has_ecg),
+                    ("ppg", packet.metadata.has_ppg)) if present],
+            })
+    except StageError as exc:
+        uploads.update_upload(upload_id, status="rejected", error_code=exc.code,
+                              error_message=exc.message)
+        exc.details["upload_id"] = upload_id
+        raise
     raw = raw_store.maybe_store_raw(
         data, upload_id=upload_id, patient_id=patient_id,
         hospital_id=hospital_id, consent_status=consent_status,
         retention_policy=retention_policy,
         raw_requested=packet.metadata.raw_retention_requested)
     validation = dict(base["validation_result"])
+    for key in ("observation_id", "estimate_provenance", "historical", "processing_status"):
+        validation[key] = observation.get(key)
     validation["raw_retention_reason"] = raw.get("reason")
     validation["raw_retention_error"] = raw.get("error")
+    if observation.get("fusion_mode") is not None:
+        validation["fusion_mode"] = observation.get("fusion_mode")
+    if observation.get("pressures") is not None:
+        validation["pressures"] = observation.get("pressures")
+    if observation.get("hr_bpm") is not None:
+        validation["hr_bpm"] = observation.get("hr_bpm")
+    if observation.get("plausible") is not None:
+        validation["plausible"] = observation.get("plausible")
     updated = uploads.update_upload(
-        upload_id, status="processed", processed_at=observation["timestamp"],
+        upload_id, status=observation["processing_status"], processed_at=observation["timestamp"],
         quality=observation["quality"],
         observation=observation,
         validation_result=validation,
@@ -283,7 +322,7 @@ async def sync_uploads(request: Request,
     for file in files:
         data = await file.read()
         try:
-            row, _, duplicate = _process_packet(data, {}, principal)
+            row, _, duplicate = _process_packet(data, {"offline": True}, principal)
             results.append({
                 "filename": getattr(file, "filename", None),
                 "status": "accepted",
@@ -328,3 +367,37 @@ def upload_result(upload_id: str,
         "result": row.get("observation"),
         "error": error,
     }
+
+
+@router.get("/uploads/{upload_id}/report")
+def capture_report(upload_id: str, principal: Principal = Depends(get_principal)):
+    """Small immutable capture result for the authenticated clinic app after sync."""
+    if not (principal.is_user or principal.is_dev):
+        raise StageError("sensor", "login_required", "Sign in to retrieve this report.", 403)
+    row = uploads.get_upload(upload_id)
+    if not row:
+        raise StageError("sensor", "upload_not_found", "Capture not found.", 404)
+    pid = row["patient_id"]
+    patient = require_patient_access(principal, pid, scope="read")
+    if not has_active_consent(patient):
+        raise StageError("sensor", "consent_required", "Check current patient consent.", 403)
+    headers = {"Cache-Control": "private, no-store"}
+    identity = {"upload_id": upload_id, "patient_id": pid,
+                "packet_sha256": row["packet_sha256"], "capture_start_us": row["captured_at_us"]}
+    if row["status"] == "received":
+        return JSONResponse({**identity, "status": "waiting"}, status_code=202,
+                            headers={**headers, "Retry-After": "15"})
+    obs = row.get("observation") or {}
+    if row["status"] != "processed" or not obs.get("pressures"):
+        raise StageError("sensor", "report_unavailable", "Capture requires review.", 422)
+    # Never substitute the patient's latest report for this packet.
+    return JSONResponse({
+        **identity, "status": "ready", "observation_id": obs["observation_id"],
+        "mode": obs["fusion_mode"], "historical": obs.get("historical", False),
+        "quality": obs["quality"], "clinically_validated": False,
+        "pressures": obs["pressures"] if obs["plausible"] else None,
+        "hr_bpm": obs["hr_bpm"] if obs["plausible"] else None,
+        "review_required": True,
+        "notice": ("Experimental estimate for this capture. Confirm BP with a validated cuff."
+                   if obs["plausible"] else "Estimate withheld. Repeat the recording and check BP."),
+    }, headers=headers)

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import os
+import time
 import unittest
 import uuid
 from unittest.mock import patch
@@ -63,7 +65,7 @@ class ApiTests(unittest.TestCase):
         return encode_packet(
             ecg, ppg,
             packet_id=str(uuid.uuid4()), patient_id=patient_id,
-            device_id=DEVICE_ID, capture_start_us=1_700_000_000_000_000,
+            device_id=DEVICE_ID, capture_start_us=time.time_ns() // 1000,
             sample_rate_hz=fs, flags=flags)
 
     def _record(self, patient_id=PATIENT, **overrides):
@@ -79,8 +81,14 @@ class ApiTests(unittest.TestCase):
         body = r.json()
         self.assertEqual(body["status"], "ok")
         self.assertTrue(body["components"]["numpy"]["ok"])
-        self.assertTrue(body["components"]["tesseract_binary"]["ok"])
-        self.assertTrue(body["artifacts"]["sensor_backbone"]["present"])
+        if settings.slim_mode:
+            self.assertEqual(body["mode"], "slim_numpy")
+            self.assertFalse(body["components"]["tesseract_binary"]["required"])
+            for name in ("sensor_weights", "cardiosynx_weights", "feature_stats"):
+                self.assertTrue(body["artifacts"][name]["ok"])
+        else:
+            self.assertTrue(body["components"]["tesseract_binary"]["ok"])
+            self.assertTrue(body["artifacts"]["sensor_backbone"]["present"])
         self.assertIn("validation_status", body)
         self.assertEqual(body["validation_status"], {"deterministic": "True"})
 
@@ -96,6 +104,39 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(body["status"], "ready")
         self.assertIn("components", body)
         self.assertIn("artifacts", body)
+
+    def test_slim_mode_readiness_passes_and_serves_with_numpy_backend(self):
+        with patch.dict(os.environ, {
+            "CARDIOTWIN_SLIM_MODE": "true",
+            "CARDIOTWIN_INFERENCE_BACKEND": "numpy",
+        }):
+            health = self.client.get("/health")
+            self.assertEqual(health.status_code, 200)
+            hbody = health.json()
+            self.assertEqual(hbody["status"], "ok")
+            self.assertEqual(hbody["mode"], "slim_numpy")
+            self.assertTrue(hbody["artifacts"]["sensor_weights"]["ok"])
+            self.assertTrue(hbody["artifacts"]["cardiosynx_weights"]["ok"])
+            self.assertFalse(hbody["components"]["mindspore"]["required"])
+            self.assertFalse(hbody["components"]["easyocr"]["required"])
+            self.assertFalse(hbody["components"]["pytesseract"]["required"])
+
+            ready = self.client.get("/health/ready")
+            self.assertEqual(ready.status_code, 200)
+            rbody = ready.json()
+            self.assertTrue(rbody["ready"])
+            self.assertEqual(rbody["status"], "ready")
+
+            slim_patient = str(uuid.uuid5(uuid.NAMESPACE_URL,
+                                          "cardiotwin/slim-patient"))
+            self._ensure_patient(slim_patient)
+            rec = self._record(patient_id=slim_patient).json()
+            self.assertEqual(rec["status"], "validated")
+            obs = self.client.post(
+                "/sensor/observe",
+                content=self._packet(patient_id=slim_patient, seed=9),
+                headers={"content-type": "application/octet-stream"})
+            self.assertEqual(obs.status_code, 200)
 
     def test_cors_allows_configured_frontend_origin_only(self):
         original = settings.cors_origins
@@ -332,6 +373,27 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(analysis["patient_id"], FLOW_PATIENT)
         self.assertEqual(analysis["report"]["summary"],
                          pred["report"]["summary"])
+
+    def test_sensor_only_predict_pivots_cleanly_when_no_ehr_exists(self):
+        pid = str(uuid.uuid5(uuid.NAMESPACE_URL, "cardiotwin/no-ehr-patient"))
+        self._ensure_patient(pid)
+        up = self.client.post(
+            "/sensor/uploads",
+            content=self._packet(patient_id=pid, seed=17),
+            headers={"content-type": "application/octet-stream"})
+        self.assertEqual(up.status_code, 202, up.text)
+
+        pred = self.client.post(f"/patients/{pid}/predict", json={})
+        self.assertEqual(pred.status_code, 200, pred.text)
+        body = pred.json()
+        self.assertEqual(body["fusion"]["provenance"]["mode"], "sensor_only")
+        self.assertIsNotNone(body["report"])
+        self.assertEqual(body["report"]["clinical"]["available"], False)
+        self.assertIn("disclaimer", body["report"])
+        serialized = str(body)
+        for internal in ("planc_readme", "state_transition.py",
+                         "clinical_scores.py", "ehr-prior-v0-placeholder"):
+            self.assertNotIn(internal, serialized)
 
     def test_analysis_missing_returns_stage_error(self):
         self._ensure_patient("no-such-patient")

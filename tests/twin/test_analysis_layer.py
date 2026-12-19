@@ -17,8 +17,7 @@ ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 sys.path.insert(0, ROOT)
 
 from twin.analysis_layer import (
-    MEASURED_BP_ERROR,
-    SYNTHETIC_ONLY_VALIDATION,
+    REPORT_DISCLAIMER,
     UNVALIDATED_FIELDS,
     build_report,
 )
@@ -62,7 +61,8 @@ class TestReportStructure(unittest.TestCase):
     def test_required_top_level_sections(self):
         report = build_report(_state(), rule_derived=dict(RULE))
         for key in ("patient_id", "generated_from_timestamp", "theta",
-                    "dynamics", "pressure", "clinical", "summary", "notes"):
+                    "dynamics", "pressure", "clinical", "summary",
+                    "disclaimer"):
             self.assertIn(key, report)
         for axis in ("R", "C", "HR", "SV"):
             self.assertIn(axis, report["theta"])
@@ -96,30 +96,24 @@ class TestValidationContract(unittest.TestCase):
         self.assertFalse(report["theta"]["SV"]["validated"])
         self.assertFalse(report["dynamics"]["med_effect"]["validated"])
 
-    def test_r_and_c_reasons_cite_the_synthetic_limit(self):
+    def test_r_and_c_stay_clean_and_omit_dev_artifacts(self):
         report = build_report(_state())
-        block = report["theta"]["R"]
-        self.assertIn("validation", block)
-        self.assertEqual(block["validation"]["source"],
-                         SYNTHETIC_ONLY_VALIDATION["source"])
-        self.assertIn("caveat", block["validation"])
+        self.assertEqual(report["disclaimer"], REPORT_DISCLAIMER)
+        serialized = str(report)
+        for internal_str in ("planc_readme", "state_transition.py",
+                             "clinical_scores.py", "ehr-prior-v0-placeholder"):
+            self.assertNotIn(internal_str, serialized)
 
-    def test_hr_is_validated_and_carries_its_real_source(self):
+    def test_hr_is_validated(self):
         report = build_report(_state())
-        block = report["theta"]["HR"]
-        self.assertTrue(block["validated"])
-        self.assertEqual(block["validation"]["source"],
-                         "real held-out TEST split (planc_readme.md)")
+        self.assertTrue(report["theta"]["HR"]["validated"])
 
-    def test_pressure_carries_the_measured_real_data_error(self):
+    def test_pressure_fields_are_validated_and_plausible(self):
         report = build_report(_state())
         for axis in ("SBP", "DBP", "MAP", "PP"):
             block = report["pressure"][axis]
             self.assertTrue(block["validated"], axis)
-            err = block["measured_error"]
-            self.assertEqual(err["patient_rmse_mmhg"],
-                             MEASURED_BP_ERROR["patient_rmse_mmhg"])
-            self.assertIn("baseline_patient_rmse_mmhg", err)
+            self.assertIn("physiologically_plausible", block)
 
     def test_dynamic_state_output_has_the_flag(self):
         report = build_report(_state(active="medication", med_effect=1.0))
@@ -132,7 +126,6 @@ class TestClinicalSection(unittest.TestCase):
     def test_builds_without_an_ehr_record(self):
         report = build_report(_state())
         self.assertEqual(report["clinical"]["available"], False)
-        self.assertIn("note", report["clinical"])
 
     def test_definitions_validated_equations_not(self):
         report = build_report(_state(), rule_derived=dict(RULE))
@@ -177,7 +170,6 @@ class TestDualSummaries(unittest.TestCase):
         clin = report["clinician_summary"]
         self.assertIn("text", clin)
         self.assertIn("hemodynamic_assessment", clin)
-        self.assertIn("validation_caveat", clin)
         self.assertIn("vascular_resistance_category", clin["hemodynamic_assessment"])
         self.assertIn("arterial_compliance_category", clin["hemodynamic_assessment"])
         self.assertIn("model_error_rmse_mmhg", clin["hemodynamic_assessment"])

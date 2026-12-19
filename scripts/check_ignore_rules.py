@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Verify that ignore rules protect secrets/data and do not hide source.
 
-Used by the repository gate (see docs/deployment_plan.md). Exits non-zero when
+Used by the repository gate. Exits non-zero when
 an expectation fails so CI can block the change.
 """
 
@@ -13,9 +13,20 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 
-# Active source, tests, migrations, docs, and deployment files must stay
+# Active source, tests, migrations, READMEs and deployment files must stay
 # commit-able. These paths are checked as if they were newly added.
 SOURCE_PATHS = (
+    "README.md",
+    "benchmark/README.md",
+    "assets/fig5_v2_benchmark_results.png",
+    "synthetic_wave_features.npz",
+    "scripts/clinic_demo.py",
+    "sensor/offline.py",
+    "requirements-gateway.txt",
+    "agents/dialogue.py",
+    "twin/care.py",
+    "app/services/care.py",
+    "benchmark/cardiosynx_audit.py",
     "app/main.py",
     "app/routers/auth.py",
     "app/security/tokens.py",
@@ -27,14 +38,31 @@ SOURCE_PATHS = (
     "deployment/config.py",
     "scripts/check_ignore_rules.py",
     "Dockerfile",
+    "Dockerfile.render",
     "docker-compose.yml",
+    "render.yaml",
     "requirements.lock",
+    "requirements-render.txt",
+    "cardiosynx_sensor_weights.npz",
+    "cardiosynx_weights.npz",
     ".env.example",
 )
 
 # Secrets, real packets, raw waveforms, local databases, and generated
 # artifacts must never be added.
 IGNORED_PATHS = (
+    "submission/figures/clinic-workflow.png",
+    "CardioSynx_Entry_Information_Form_Final.docx",
+    "~$rdioSynx_Entry_Information_Form_Final.docx",
+    "notes/draft.doc",
+    "notes/draft.DOCX",
+    "nested/draft.PDF",
+    "CARDIOSYNX_APP_HANDOFF.md",
+    "assets/CardioSynx_synthetic_consult.pdf",
+    "assets/fig6_hardware_end_to_end_workflow.png",
+    "benchmark/cardiosynx_audit_results.txt",
+    "clinic/visit.ctb1",
+    "gateway.sqlite-wal",
     ".env",
     ".env.production",
     "docs/api.md",
@@ -45,11 +73,16 @@ IGNORED_PATHS = (
     "data/patients.db",
     "audit/entry.json",
     "logs/api.log",
-    "models/backbone_features_best.ckpt",
+    "models/cardiosynx_sensor.ckpt",
+    "archived_models/v1_baseline/cardiosynx.ckpt",
+    "training_notebooks/01_ehr_prior_calibration_audit.ipynb",
     "artifacts/export.tar",
     "raw_uploads/packet.bin",
     "waveforms/ecg.npy",
     "ocr_output/report.txt",
+    ".EasyOCR/model.pth",
+    "easyocr/craft_mlt_25k.pth",
+    "eng.traineddata",
     "captures/real_patient.bin",
 )
 
@@ -61,7 +94,7 @@ ALLOWED_PATHS = (
 
 def is_ignored(path: str) -> bool:
     result = subprocess.run(
-        ["git", "check-ignore", "-q", "--", path],
+        ["git", "check-ignore", "--no-index", "-q", "--", path],
         cwd=ROOT,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,

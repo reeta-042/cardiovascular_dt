@@ -9,11 +9,7 @@ from typing import Any, Dict, List, Optional, Set
 
 import numpy as np
 from fastapi import WebSocket
-from sqlalchemy import select
 
-from app.db import session_scope
-from app.errors import StageError
-from app.persistence_models import PatientRow
 from app.security.principal import Principal
 from app.security.rbac import require_patient_access
 from app.store import store
@@ -112,7 +108,7 @@ def get_patient_trends(principal: Principal, patient_id: str,
     filtered: List[Dict[str, Any]] = []
     for obs in observations:
         ts = float(obs.get("timestamp") or 0.0)
-        if ts <= 0.0 and obs.get("capture_start_us"):
+        if obs.get("capture_start_us"):
             ts = float(obs["capture_start_us"]) / 1_000_000.0
         if ts >= cutoff:
             filtered.append(obs)
@@ -138,7 +134,7 @@ def get_patient_trends(principal: Principal, patient_id: str,
 
     for obs in filtered:
         ts = float(obs.get("timestamp") or 0.0)
-        if ts <= 0.0 and obs.get("capture_start_us"):
+        if obs.get("capture_start_us"):
             ts = float(obs["capture_start_us"]) / 1_000_000.0
 
         time_struct = time.gmtime(ts)
@@ -154,10 +150,9 @@ def get_patient_trends(principal: Principal, patient_id: str,
             timestamps[bucket_key] = bucket_ts
 
         # Extract or simulate pressures from theta
-        theta = obs.get("theta_mean")
+        theta = obs.get("visit_theta") or obs.get("theta_mean")
         if theta and len(theta) >= 4:
-            pressures = pressure_dict(float(theta[0]), float(theta[1]),
-                                      float(theta[2]), float(theta[3]))
+            pressures = obs.get("pressures") or pressure_dict(*map(float, theta[:4]))
             buckets[bucket_key]["sbp"].append(pressures["SBP"])
             buckets[bucket_key]["dbp"].append(pressures["DBP"])
             buckets[bucket_key]["map"].append(pressures["MAP"])
@@ -212,3 +207,179 @@ def get_patient_trends(principal: Principal, patient_id: str,
         },
         "trends": trends,
     }
+
+
+# ---------------------------------------------------------------------------
+# Unified chronological timeline & CSV export (records + sensor captures)
+# ---------------------------------------------------------------------------
+
+TIMELINE_CSV_COLUMNS = (
+    "timestamp_iso",
+    "source",
+    "sbp",
+    "dbp",
+    "map",
+    "pp",
+    "hr",
+    "r",
+    "c",
+    "ptt_ms",
+    "ecg_ppg_available",
+    "bp_category",
+)
+
+
+def _iso_utc(ts: float) -> str:
+    if ts <= 0.0:
+        return ""
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(ts))
+
+
+def _record_ts(rec: Dict[str, Any]) -> float:
+    for key in ("measurement_timestamp", "timestamp", "recorded_at", "created_at"):
+        val = rec.get(key)
+        if isinstance(val, (int, float)) and val > 0:
+            return float(val)
+    prov = rec.get("provenance") if isinstance(rec.get("provenance"), dict) else {}
+    val = prov.get("created_at") or prov.get("timestamp")
+    if isinstance(val, (int, float)) and val > 0:
+        return float(val)
+    return 0.0
+
+
+def _num(val: Any) -> Optional[float]:
+    if isinstance(val, dict) and "value" in val:
+        val = val["value"]
+    if val is None or isinstance(val, bool):
+        return None
+    try:
+        out = float(val)
+        return None if (math.isnan(out) or math.isinf(out)) else out
+    except (TypeError, ValueError):
+        return None
+
+
+def get_patient_timeline(principal: Principal, patient_id: str, *,
+                         limit: int = 200) -> Dict[str, Any]:
+    """Return a unified chronological timeline combining EHR cuffs and sensors."""
+    from ehr.clinical_scores import bp_category, mean_arterial_pressure, pulse_pressure
+
+    require_patient_access(principal, patient_id, scope="read")
+    cap = max(1, min(int(limit), 1000))
+    entries: List[Dict[str, Any]] = []
+
+    for obs in store.list_observations(patient_id, limit=cap):
+        if not isinstance(obs, dict):
+            continue
+        ts = float(obs.get("timestamp") or 0.0)
+        if obs.get("capture_start_us"):
+            ts = float(obs["capture_start_us"]) / 1_000_000.0
+        features = obs.get("features") if isinstance(obs.get("features"), dict) else {}
+        ptt = _num(features.get("PTT_ms"))
+        if ptt is None:
+            ptt = _num(features.get("ptt_mean"))
+        theta = obs.get("visit_theta") or obs.get("theta_mean")
+        sbp = _num(obs.get("sbp"))
+        dbp = _num(obs.get("dbp"))
+        map_v = None
+        pp_v = None
+        hr_v = _num(features.get("HR_bpm"))
+        r_v = None
+        c_v = None
+        if isinstance(theta, (list, tuple)) and len(theta) >= 4:
+            r_v = _num(theta[0])
+            c_v = _num(theta[1])
+            hr_v = _num(theta[2]) or hr_v
+            sv_v = _num(theta[3])
+            if None not in (r_v, c_v, hr_v, sv_v):
+                p = pressure_dict(r_v, c_v, hr_v, sv_v)
+                sbp = p["SBP"] if sbp is None else sbp
+                dbp = p["DBP"] if dbp is None else dbp
+                map_v = p["MAP"]
+                pp_v = p["PP"]
+        if sbp is not None and dbp is not None:
+            if map_v is None:
+                map_v = mean_arterial_pressure(sbp, dbp)
+            if pp_v is None:
+                pp_v = pulse_pressure(sbp, dbp)
+        wp = obs.get("waveform_preview")
+        has_strip = bool(obs.get("has_waveform_preview")) or bool(
+            isinstance(wp, dict) and wp.get("ecg") and wp.get("ppg")
+        )
+        entries.append({
+            "timestamp": ts,
+            "timestamp_iso": _iso_utc(ts),
+            "entry_id": obs.get("observation_id"),
+            "fusion_mode": obs.get("fusion_mode"),
+            "measurement_type": "research_estimate",
+            "source": str(obs.get("source") or "sensor"),
+            "sbp": _round(sbp, 1),
+            "dbp": _round(dbp, 1),
+            "map": _round(map_v, 1),
+            "pp": _round(pp_v, 1),
+            "hr": _round(hr_v, 1),
+            "r": _round(r_v, 3),
+            "c": _round(c_v, 3),
+            "ptt_ms": _round(ptt, 1),
+            "ecg_ppg_available": has_strip,
+            "bp_category": "Unconfirmed estimate",
+        })
+
+    for rec in store.list_records(patient_id, limit=cap):
+        if not isinstance(rec, dict) or rec.get("status") == "needs_review":
+            continue
+        static = rec.get("static") if isinstance(rec.get("static"), dict) else {}
+        vitals = rec.get("vitals") if isinstance(rec.get("vitals"), dict) else {}
+        sbp = _num(static.get("sbp")) if "sbp" in static else _num(vitals.get("sbp"))
+        dbp = _num(static.get("dbp")) if "dbp" in static else _num(vitals.get("dbp"))
+        hr_v = (
+            _num(static.get("heart_rate"))
+            or _num(vitals.get("heart_rate"))
+            or _num(vitals.get("hr"))
+        )
+        if sbp is None and dbp is None and hr_v is None:
+            continue
+        ts = _record_ts(rec)
+        map_v = mean_arterial_pressure(sbp, dbp) if (sbp is not None and dbp is not None) else None
+        pp_v = pulse_pressure(sbp, dbp) if (sbp is not None and dbp is not None) else None
+        entries.append({
+            "timestamp": ts,
+            "timestamp_iso": _iso_utc(ts),
+            "entry_id": rec.get("record_id"),
+            "source": f"ehr:{rec.get('source') or 'cuff'}",
+            "sbp": _round(sbp, 1),
+            "dbp": _round(dbp, 1),
+            "map": _round(map_v, 1),
+            "pp": _round(pp_v, 1),
+            "hr": _round(hr_v, 1),
+            "r": None,
+            "c": None,
+            "ptt_ms": None,
+            "ecg_ppg_available": False,
+            "bp_category": bp_category(sbp, dbp) if (sbp is not None and dbp is not None) else None,
+        })
+
+    entries.sort(key=lambda item: float(item.get("timestamp") or 0.0))
+    if len(entries) > cap:
+        entries = entries[-cap:]
+    return {
+        "patient_id": patient_id,
+        "count": len(entries),
+        "entries": entries,
+    }
+
+
+def format_timeline_csv(timeline: Dict[str, Any]) -> str:
+    """Serialize ``get_patient_timeline()`` output as RFC 4180 CSV text."""
+    import csv
+    import io
+
+    buf = io.StringIO()
+    writer = csv.writer(buf)
+    writer.writerow(TIMELINE_CSV_COLUMNS)
+    for row in timeline.get("entries") or []:
+        writer.writerow([
+            "" if row.get(col) is None else row.get(col)
+            for col in TIMELINE_CSV_COLUMNS
+        ])
+    return buf.getvalue()

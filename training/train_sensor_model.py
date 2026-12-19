@@ -9,6 +9,8 @@ HR-anchor loss against the measured R-peak HR.
 """
 
 import argparse
+import json
+from pathlib import Path
 import numpy as np
 import mindspore as ms
 import mindspore.nn as nn
@@ -37,7 +39,25 @@ def load_features(split, mean=None, std=None):
     ids = npz["patient_ids"]
     if mean is None:
         mean, std = feats.mean(0), feats.std(0) + 1e-6
-    return (feats - mean) / std, labels, hr, ids, mean, std
+    return np.clip((feats - mean) / std, -5.0, 5.0), labels, hr, ids, mean, std
+
+
+def _bp_band_weights(sbp: np.ndarray, strength: float = 0.0,
+                     max_weight: float = 2.5) -> np.ndarray:
+    """Optional gentle inverse-frequency weighting across AHA systolic bands."""
+    if strength <= 0.0:
+        return np.ones(len(sbp), dtype=np.float32)
+    edges = np.array([90.0, 120.0, 130.0, 140.0])
+    bands = np.digitize(sbp, edges)
+    w = np.ones(len(sbp), dtype=np.float32)
+    counts = np.bincount(bands, minlength=5).astype(np.float64)
+    total = float(len(sbp))
+    for b in range(5):
+        if counts[b] > 0:
+            raw = (total / (5.0 * counts[b])) ** strength
+            w[bands == b] = float(np.clip(raw, 0.65, max_weight))
+    w /= float(np.mean(w))
+    return w
 
 
 def theta_loss(a, b):
@@ -66,7 +86,15 @@ def main():
                     help="per-epoch multiplier on the rehearse weight < 1 anneals it")
     ap.add_argument("--rehearse-floor", type=float, default=0.0,
                     help="floor on the rehearse weight during annealing")
-    ap.add_argument("--out", default="./backbone_features_best.ckpt",
+    ap.add_argument("--band-weight", type=float, default=0.0,
+                    help="inverse-frequency exponent for AHA systolic BP bands (0=off, e.g. 0.45)")
+    ap.add_argument("--huber-delta", type=float, default=0.0,
+                    help="if >0, blend 50%% MSE + 50%% Huber loss at this mmHg delta")
+    ap.add_argument("--gain-jitter", action="store_true",
+                    help="randomize raw amplitude-gain features (PPG_std, ECG_std, ECG_range) during training for cross-device portability")
+    ap.add_argument("--history-json", default=None,
+                    help="optional path to write epoch-by-epoch training history JSON")
+    ap.add_argument("--out", default="./cardiosynx_sensor.ckpt",
                     help="checkpoint output path for the best-epoch weights")
     args = ap.parse_args()
 
@@ -119,18 +147,27 @@ def main():
     synth_x, synth_t = None, None
     if args.rehearse > 0:
         d = np.load("./synthetic_wave_features.npz")
-        synth_x = (np.array(d["features"], dtype=np.float32) - mean) / std
+        synth_x = np.clip((np.array(d["features"], dtype=np.float32) - mean) / std, -5.0, 5.0)
         synth_t = np.array(d["theta_true"], dtype=np.float32)
         print(f"Rehearsing {args.rehearse} synth batches/epoch "
               f"(lambda={args.rehearse_lambda}) on {len(synth_x)} synthetic samples")
 
     opt = nn.Adam(backbone.trainable_params(), learning_rate=args.lr, weight_decay=1e-4)
+    sample_weights = _bp_band_weights(y_t[:, 0], strength=args.band_weight)
 
-    def loss_fn(x, y, hr):
+    def loss_fn(x, y, hr, wb):
         theta = backbone(x)
         theta_n = (theta - theta_mean) / theta_std
         xbar = phi_M(theta_n) * xbar_std + xbar_mean
-        sbp_dbp = ops.reduce_mean(ops.square(xbar[:, :2] - y))
+        diff = xbar[:, :2] - y
+        if args.huber_delta > 0.0:
+            ad = ops.abs(diff)
+            quad = ops.minimum(ad, args.huber_delta)
+            huber = 0.5 * ops.square(quad) + args.huber_delta * (ad - quad)
+            per_row = 0.5 * ops.reduce_mean(ops.square(diff), axis=1) + 0.5 * ops.reduce_mean(huber, axis=1)
+        else:
+            per_row = ops.reduce_mean(ops.square(diff), axis=1)
+        sbp_dbp = ops.reduce_mean(per_row * wb)
         hr_loss = ops.reduce_mean(ops.square(theta[:, 2:3] - hr[:, None]))
         total = sbp_dbp + args.hr_weight * hr_loss
         if backbone_ref is not None:
@@ -165,14 +202,28 @@ def main():
 
     rng = np.random.RandomState(0)
     best_val, best_epoch, no_improve = float('inf'), 0, 0
+    history = []
     for epoch in range(1, args.epochs + 1):
         backbone.set_train(True)
         order = rng.permutation(n)
+        ep_losses = []
         for s in range(0, n, args.batch_size):
             ix = order[s:s + args.batch_size]
-            _, grads = grad_fn(Tensor(x_t[ix], ms.float32), Tensor(y_t[ix], ms.float32),
-                               Tensor(hr_t[ix], ms.float32))
+            xb_np = x_t[ix].copy()
+            if args.gain_jitter:
+                # Randomize raw ADC-gain features (PPG_std=4, ECG_std=10, ECG_range=11)
+                # so the model relies on gain-invariant timing/morphology across monitors & ESP32.
+                mask = rng.rand(len(xb_np)) < 0.65
+                if np.any(mask):
+                    xb_np[mask, 4] = rng.uniform(-2.0, 5.0, size=int(mask.sum())).astype(np.float32)
+                    xb_np[mask, 10] = rng.uniform(-2.0, 4.0, size=int(mask.sum())).astype(np.float32)
+                    xb_np[mask, 11] = rng.uniform(-2.0, 4.0, size=int(mask.sum())).astype(np.float32)
+            lv, grads = grad_fn(
+                Tensor(xb_np, ms.float32), Tensor(y_t[ix], ms.float32),
+                Tensor(hr_t[ix], ms.float32), Tensor(sample_weights[ix], ms.float32),
+            )
             opt(grads)
+            ep_losses.append(float(lv.asnumpy()))
         for _ in range(args.rehearse):
             six = rng.randint(0, len(synth_x), size=args.batch_size)
             _, sgrads = synth_grad_fn(Tensor(synth_x[six], ms.float32),
@@ -184,18 +235,40 @@ def main():
         if epoch % 10 == 0 or epoch == 1:
             rmse, prmse, hc = evaluate(x_v, y_v, hr_v, ids_v)
             comb = float(np.sqrt(np.mean(rmse ** 2)))
+            pcomb = float(np.sqrt(np.mean(prmse ** 2)))
             flag = ""
-            if comb < best_val:
+            is_best = comb < best_val
+            if is_best:
                 best_val, best_epoch, no_improve = comb, epoch, 0
                 ms.save_checkpoint(backbone, args.out)
                 flag = " *best*"
             else:
                 no_improve += 1
+            history.append({
+                "epoch": epoch,
+                "train_loss": round(float(np.mean(ep_losses)), 4),
+                "val_sbp_rmse": round(float(rmse[0]), 3),
+                "val_dbp_rmse": round(float(rmse[1]), 3),
+                "val_seg_comb_rmse": round(comb, 3),
+                "val_pat_comb_rmse": round(pcomb, 3),
+                "val_hr_r": round(float(hc), 4),
+                "is_best": is_best,
+            })
             print(f"Epoch [{epoch:3d}] val seg SBP {rmse[0]:.2f} DBP {rmse[1]:.2f} comb {comb:.2f} | "
-                  f"patient comb {np.sqrt(np.mean(prmse**2)):.2f} | HR corr {hc:.3f}{flag}")
+                  f"patient comb {pcomb:.2f} | HR corr {hc:.3f}{flag}")
             if no_improve >= args.patience:
                 print(f"Early stop at epoch {epoch}.")
                 break
+
+    if args.history_json:
+        hp = Path(args.history_json)
+        hp.parent.mkdir(parents=True, exist_ok=True)
+        hp.write_text(json.dumps({
+            "best_epoch": best_epoch,
+            "best_val_seg_comb_rmse": round(best_val, 3),
+            "args": vars(args),
+            "history": history,
+        }, indent=2) + "\n", encoding="utf-8")
 
     ms.load_checkpoint(args.out, backbone)
     print(f"\n== Final (best checkpoint, epoch {best_epoch}) ==")

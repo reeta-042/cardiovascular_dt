@@ -7,11 +7,38 @@ normal sensor path is a binary ``.bin`` packet handled by
 
 from __future__ import annotations
 
+from datetime import date
 from typing import Any, Dict, List, Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field
 
 THETA_NAMES = ["R", "C", "HR", "SV"]
+
+
+class CareContext(BaseModel):
+    """Optional structured interview. Omitted answers remain unknown."""
+
+    model_config = ConfigDict(extra="forbid")
+    bp_source: Optional[Literal["clinic_cuff", "home_cuff"]] = None
+    symptoms: Optional[List[Literal[
+        "chest_pain", "breathing_difficulty", "new_weakness",
+        "speech_change", "vision_change", "severe_headache",
+    ]]] = None
+    pregnant_or_postpartum: Optional[bool] = None
+    kidney_disease: Optional[bool] = None
+    dietary_restrictions: Optional[bool] = None
+    activity_restricted: Optional[bool] = None
+    salty_seasoning: Optional[bool] = None
+    moderate_activity_minutes_week: Optional[int] = Field(default=None, ge=0, le=10080)
+    tobacco_use: Optional[bool] = None
+    alcohol_use: Optional[bool] = None
+    missed_medication: Optional[bool] = None
+    agreed_goal: Optional[Literal[
+        "reduce_salt", "activity", "quit_tobacco", "reduce_alcohol",
+        "medication_review", "cuff_check",
+    ]] = None
+    previous_goal_progress: Optional[Literal["met", "partial", "barrier"]] = None
+    follow_up_date: Optional[date] = None
 
 
 class EhrRecordRequest(BaseModel):
@@ -25,6 +52,7 @@ class EhrRecordRequest(BaseModel):
     easyocr_text: Optional[str] = None
     easyocr_conf: Optional[float] = Field(default=None, ge=0.0, le=1.0)
     structured_static: Optional[Dict[str, Any]] = None
+    care_context: Optional[CareContext] = None
     context: Dict[str, Any] = Field(default_factory=dict)
     source: str = "ehr_endpoint"
 
@@ -92,6 +120,7 @@ class PredictRequest(FusionRequest):
 
 class HealthResponse(BaseModel):
     status: str
+    mode: str = "full"
     api: Dict[str, Any]
     components: Dict[str, Dict[str, Any]]
     artifacts: Dict[str, Dict[str, Any]]
@@ -113,6 +142,9 @@ class PriorResponse(BaseModel):
 
 
 class SensorObservationResponse(BaseModel):
+    observation_id: Optional[str] = None
+    estimate_provenance: Optional[Dict[str, Any]] = None
+    historical: bool = False
     patient_id: Optional[str] = None
     upload_id: Optional[str] = None
     packet_id: Optional[str] = None
@@ -132,9 +164,17 @@ class SensorObservationResponse(BaseModel):
     fs: float
     source: str = "sensor"
     timestamp: Optional[float] = None
+    fusion_mode: Optional[str] = None
+    pressures: Optional[Dict[str, float]] = None
+    hr_bpm: Optional[float] = None
+    plausible: Optional[bool] = None
 
 
 class SensorUploadResponse(BaseModel):
+    processing_status: Optional[str] = None
+    observation_id: Optional[str] = None
+    estimate_provenance: Optional[Dict[str, Any]] = None
+    historical: bool = False
     upload_id: str
     patient_id: str
     device_id: Optional[str] = None
@@ -149,6 +189,10 @@ class SensorUploadResponse(BaseModel):
     ppg_count: Optional[int] = None
     capture_start_us: Optional[int] = None
     quality: Optional[float] = None
+    fusion_mode: Optional[str] = None
+    pressures: Optional[Dict[str, float]] = None
+    hr_bpm: Optional[float] = None
+    plausible: Optional[bool] = None
     raw_retention: Dict[str, Any] = Field(default_factory=dict)
 
 
@@ -180,7 +224,7 @@ class AgentRequest(BaseModel):
 class AgentResponse(BaseModel):
     patient_id: str
     type: Literal["show_current", "unsupported", "explanation", "what_if",
-                  "clarify", "list_options"]
+                  "clarify", "list_options", "reset", "care", "urgent", "defer"]
     text: str
     report: Optional[Dict[str, Any]] = None
     scenario_id: Optional[str] = None

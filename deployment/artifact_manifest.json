@@ -1,20 +1,20 @@
 {
   "schema_version": "cardiotwin-artifact-manifest-v1",
-  "artifact_version": "local-2026-11-17",
+  "artifact_version": "v2-real-calibrated-2026-12-13",
   "artifacts": [
     {
       "name": "sensor_backbone",
-      "filename": "backbone_features_best.ckpt",
-      "sha256": "fee51fa28f718e7d08aa06be9f4383a6b2919bef355ca30af5c8eac4ec7b766e",
+      "filename": "cardiosynx_sensor.ckpt",
+      "sha256": "82fd56ee2c1da1bfc54879aa13177504eb554f7f499a816bb9a00160a0b14819",
       "required": true,
       "validation_status": "research_only"
     },
     {
       "name": "cardiosynx",
       "filename": "cardiosynx.ckpt",
-      "sha256": "8e201d8c95e38a525086066e7564b7b7af0a64bd6233ae3b2dfb30a7e1831d73",
+      "sha256": "fc70357b18165f869d31e1a86dd679645c5753d8446e9c2987f401addf2fdf34",
       "required": true,
-      "validation_status": "synthetic_only"
+      "validation_status": "research_only"
     },
     {
       "name": "feature_stats",
@@ -36,6 +36,20 @@
       "sha256": "82cf7a1c6686c3a5fad78b81ad68d3a910524cd08660d0e53eb288ad8de5c73c",
       "required": false,
       "validation_status": "deterministic"
+    },
+    {
+      "name": "sensor_weights",
+      "filename": "cardiosynx_sensor_weights.npz",
+      "sha256": "4306abb29914e9780f7ab09ab30d7c820df7782c4d4f2ddf99cb332387330bc3",
+      "required": false,
+      "validation_status": "research_only"
+    },
+    {
+      "name": "cardiosynx_weights",
+      "filename": "cardiosynx_weights.npz",
+      "sha256": "864d8f0678b47ff7dc176f162cc4a1704a9adb720dc492e10d2862eea76dfa95",
+      "required": false,
+      "validation_status": "research_only"
     }
   ]
 }

@@ -24,7 +24,9 @@ def _database_url() -> str:
         raise RuntimeError(
             "Set DATABASE_URL to run migrations, for example "
             "postgresql+psycopg://user:pass@host:5432/cardiotwin")
-    if url.startswith("postgresql://"):
+    if url.startswith("postgres://"):
+        url = "postgresql+psycopg://" + url[len("postgres://"):]
+    elif url.startswith("postgresql://"):
         url = "postgresql+psycopg://" + url[len("postgresql://"):]
     return url
 

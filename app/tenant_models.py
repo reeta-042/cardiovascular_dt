@@ -76,6 +76,9 @@ class PatientCreate(BaseModel):
     assigned_doctor_id: Optional[str] = Field(default=None, max_length=36)
     date_of_birth: Optional[str] = Field(default=None, max_length=32)
     sex: Optional[Literal["female", "male", "other", "unknown"]] = None
+    phone_number: Optional[str] = Field(default=None, max_length=32)
+    preferred_channel: Literal["sms", "push", "both"] = "sms"
+    push_token: Optional[str] = Field(default=None, max_length=255)
     consent_status: Literal["unknown", "granted", "withdrawn",
                             "expired"] = "unknown"
     retention_policy: Literal["derived_only", "raw_30d", "raw_90d",
@@ -90,6 +93,9 @@ class PatientUpdate(BaseModel):
     assigned_doctor_id: Optional[str] = Field(default=None, max_length=36)
     date_of_birth: Optional[str] = Field(default=None, max_length=32)
     sex: Optional[Literal["female", "male", "other", "unknown"]] = None
+    phone_number: Optional[str] = Field(default=None, max_length=32)
+    preferred_channel: Optional[Literal["sms", "push", "both"]] = None
+    push_token: Optional[str] = Field(default=None, max_length=255)
     consent_status: Optional[Literal["unknown", "granted", "withdrawn",
                                      "expired"]] = None
     retention_policy: Optional[Literal["derived_only", "raw_30d", "raw_90d",
@@ -114,6 +120,9 @@ class PatientResponse(BaseModel):
     full_name: Optional[str] = None
     date_of_birth: Optional[str] = None
     sex: Optional[str] = None
+    phone_number: Optional[str] = None
+    preferred_channel: str = "sms"
+    has_push_token: bool = False
     consent_status: str
     retention_policy: str
     created_at: Optional[float] = None
@@ -210,6 +219,9 @@ class PatientTriageItem(BaseModel):
     assigned_doctor_id: Optional[str] = None
     assigned_doctor_name: Optional[str] = None
     risk_category: str
+    reading_source: Optional[Literal["clinic_cuff", "research_estimate"]] = None
+    review: Optional[str] = None
+    next_action: Optional[str] = None
     has_emergency_alert: bool
     alert_reasons: List[str] = Field(default_factory=list)
     latest_sbp: Optional[float] = None

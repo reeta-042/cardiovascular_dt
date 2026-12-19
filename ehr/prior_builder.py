@@ -103,15 +103,12 @@ def build_ehr_prior(record: EhrRecord, as_of: Optional[float] = None) -> EhrPrio
         inputs_used.append("stroke_volume_ml")
     else:
         assumptions.append(
-            "stroke volume unmeasured: SV prior stays wide "
-            "(population baseline 80 mL, near-uninformative sigma)")
+            "stroke volume unmeasured (population baseline 80 mL)")
     if "heart_rate" not in static:
         assumptions.append(
-            "heart rate absent from record: HR prior widened to the "
-            "train-split population mean")
+            "heart rate unmeasured (population baseline applied)")
     if conflicts:
-        assumptions.append(
-            "non-critical OCR conflicts present: prior quality reduced")
+        assumptions.append("non-critical intake conflicts: prior quality reduced")
 
     quality = float(prior.quality)
     if quality < MIN_PRIOR_QUALITY:

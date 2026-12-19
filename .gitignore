@@ -1,7 +1,7 @@
 # ---------------------------------------------------------------------------
 # CardioTwin ignore rules.
 #
-# Source, tests, migrations, docs, scripts, and deployment files are tracked.
+# Source, tests, migrations, READMEs, scripts and deployment files are tracked.
 # Generated data, credentials, raw waveforms, model artifacts, local databases,
 # runtime audit data, and real binary sensor packets are ignored.
 # ---------------------------------------------------------------------------
@@ -44,18 +44,58 @@ htmlcov/
 venv/
 env/
 
-# Local offline wheelhouse used by optional Docker builds
+# Local offline wheelhouse and heavy OCR caches
 /wheelhouse/*
 !/wheelhouse/.gitkeep
 /easyocr_models/*
 !/easyocr_models/.gitkeep
+.EasyOCR/
+easyocr/
+*.traineddata
 
 # --- Documentation and offline files ---------------------------------------
 /docs/
 /files_not_in_use/
+/submission/
+*.md
+!README.md
+*.[dD][oO][cC]
+*.[dD][oO][cC][xX]
+*.[dD][oO][cC][mM]
+*.[pP][dD][fF]
+*.[oO][dD][tT]
+*.[pP][pP][tT]
+*.[pP][pP][tT][xX]
+*.[xX][lL][sS][xX]
+~$*
+.~lock.*
+*.tmp
+*.bak
+*.zip
+*.apk
+*.aab
+*.mp4
+*.mov
+*.webm
+*.[cC][tT][bB]1
+*.sqlite-wal
+*.sqlite-shm
+*.db-wal
+*.db-shm
+/benchmark/*_results.txt
+
+# Keep only illustrations embedded in the public README.
+/assets/*
+!/assets/fig1_care_gap_vs_cardiosynx.png
+!/assets/fig2_implementation_pipeline.png
+!/assets/fig3_end_to_end_workflow.png
+!/assets/fig4_hardware_dsp_pipeline.png
+!/assets/fig5_v2_benchmark_results.png
 
 # --- Generated data, datasets, and model artifacts --------------------------
 /models/
+/archived_models/
+/training_notebooks/
 /artifacts/
 /cardiotwin_population_data/
 /dataset/
@@ -89,9 +129,13 @@ env/
 # Serving artifacts required by deployment/artifact_manifest.json
 !deploy_feature_stats.npz
 !cardiosynx.ckpt
-!backbone_features_best.ckpt
+!cardiosynx_sensor.ckpt
+!cardiosynx_sensor_weights.npz
+!cardiosynx_weights.npz
 !phi_M_norm_stats.npz
 !phi_M_surrogate.ckpt
+# Reproducible synthetic fixture used by training and calibration tests.
+!/synthetic_wave_features.npz
 
 # --- Raw sensor and patient-derived data ------------------------------------
 # Real binary packets, raw ECG/PPG recordings, OCR output, and waveform dumps

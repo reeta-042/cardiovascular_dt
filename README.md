@@ -1,221 +1,231 @@
-# CardioTwin (CardioSynx)
+# CardioSynx
 
-**CardioTwin** is an advanced, non-invasive cardiovascular digital-twin platform engineered to make patient-specific hemodynamic state estimation continuous, explainable, and clinically actionable between physical hospital visits.
+**A community-first, physics-guided cardiovascular digital twin built for low-resource primary care—turning routine clinic checkups into continuous heart-health tracking without expensive wearables or constant internet.**
+
+
+> **The Idea in One Sentence:**   CardioSynx is built around a core insight—preventing silent heart crises in low-resource communities requires a community-first system that tracks how each patient's heart evolves over time and delivers intelligent insights, empowering frontline health workers to manage routine care locally while properly distributing specialist attention across patients and doctors.
 
 ---
 
-## 1. System Architecture & Mathematical Foundations
+## Table of Contents
 
-CardioTwin integrates wearable electrophysiological waveforms (ECG/PPG), electronic health records (EHR), biophysical differential equation solvers, and Bayesian uncertainty estimation to continuously maintain a patient's cardiovascular digital twin.
+1. [Why CardioSynx Exists (The Problem)](#1-why-cardiosynx-exists-the-problem)
+2. [How It Works (From Clinic Visit to Cardiologist)](#2-how-it-works-from-clinic-visit-to-cardiologist)
+3. [The Portable Hardware & Signal Pipeline](#3-the-portable-hardware--signal-pipeline)
+4. [The Science Under the Hood (Plain English)](#4-the-science-under-the-hood-plain-english)
+5. [Where We Stand Today: Multi-Hospital Benchmark Results](#5-where-we-stand-today-multi-hospital-benchmark-results)
+6. [Built for Real-World Constraints](#6-built-for-real-world-constraints)
+7. [What Is Inside This Repository](#7-what-is-inside-this-repository)
+8. [Quick Start, Testing & Benchmarking](#8-quick-start-testing--benchmarking)
 
+---
+
+## 1. Why CardioSynx Exists (The Problem)
+
+In Nigeria, a [systematic review by Adeloye and colleagues](https://pubmed.ncbi.nlm.nih.gov/33600078/) estimated that only 29% of adults with hypertension knew they had it in 2020. A clinic needs a way to connect an initial BP check with the next visit, even when the network goes down or the patient has no smartphone.
+
+CardioSynx combines a shared recording kit, a clinic gateway that can queue recordings offline and a patient history for clinical review.
+
+<p align="center">
+  <img src="assets/fig1_care_gap_vs_cardiosynx.png" alt="Closing Nigeria's Hypertension and Specialist Care Gap" width="94%">
+</p>
+
+---
+
+## 2. How It Works (From Clinic Visit to Cardiologist)
+
+The intended clinic workflow has four stages. The repository implements the Python gateway, API and research model. Device firmware and the native Android companion remain integration work.
+
+1. **Shared sensor kit**. The proposed device captures synchronized ECG and PPG. The gateway accepts checksummed CTB1 packets and checks signal quality locally.
+2. **Local capture and deferred sync**. The [offline gateway](sensor/offline.py) encrypts queued recordings, resumes after interruption and fetches the matching capture report. Health workers can collect cuff and EHR information separately.
+3. **Longitudinal research state**. An accepted recording can start the twin. Subsequent events update a filtered state. The visit estimate and the filter can disagree. R, C and SV remain unverified model parameters.
+4. **Primary care follow-up**. A separate [care plan](twin/care.py) supports goal review, food and activity counselling, and follow-up dates. The clinical team confirms measurements and decides on referrals. The specialist dossier can include the care plan and recorded scenarios.
+
+<p align="center">
+  <img src="assets/fig2_implementation_pipeline.png" alt="CardioSynx Implementation Plan: Community Clinic to Specialist" width="94%">
+</p>
+
+<p align="center">
+  <img src="assets/fig3_end_to_end_workflow.png" alt="End-to-End CardioSynx Digital Twin Workflow" width="94%">
+</p>
+
+---
+
+## 3. The Portable Hardware & Signal Pipeline
+
+The hardware enclosure is engineered around inexpensive, widely available components with a target bill of materials under `$60`:
+
+| Component | Role in the Box | Bus / Link |
+| :--- | :--- | :--- |
+| **ESP32 38-Pin DevKit** | Main microcontroller, on-board digital signal processing (DSP), and BLE framing | Core MCU |
+| **ADS1292R** | 24-bit analog front end for ECG + respiration and **master timing clock** | SPI |
+| **MAX30102** | Optical red/IR PPG sensor for peripheral pulse wave, heart rate, and $\text{SpO}_2$ | $\text{I}^2\text{C}$ |
+| **ST7735 TFT Display** | Real-time waveform preview so workers check electrode & finger placement live | SPI |
+| **Li-ion Battery + Regulator** | Portable power for clinics with unstable electricity | Power |
+
+Embedded C/C++ firmware (`Arduino-ESP32`) applies digital Butterworth and biquad filtering on-chip, locks the ECG R-peak to the optical PPG wave for **pulse arrival time** extraction (legacy feature key `PTT_ms`), and packs the 30-second recording into our fixed binary wire format (`CTB1`, defined in [`sensor/binary_packet_schema.py`](sensor/binary_packet_schema.py)) with **CRC-32 + SHA-256** integrity checks—cutting payload size by **3–5×** compared to JSON/Base64.
+
+<p align="center">
+  <img src="assets/fig4_hardware_dsp_pipeline.png" alt="Portable ECG and PPG Hardware Interconnect and 8-Stage Signal Processing Pipeline" width="94%">
+</p>
+
+---
+
+## 4. The Science Under the Hood
+
+CardioSynx avoids black-box guessing by combining compact neural models with classical cardiovascular physics, Bayesian uncertainty, and strict AI safety checks.
+
+### A. Modeling Blood Flow Like an Electrical Circuit (2-Element Windkessel)
+
+Every beat of the heart pushes blood into elastic arteries, which then drain through smaller resistance vessels. We model arterial blood pressure $P(t)$ using the classic **2-element Windkessel differential equation**:
+
+$$
+C \frac{dP(t)}{dt} + \frac{P(t)}{R} = Q(t)
+$$
+
+Think of it like a simple circuit:
+- **$Q(t)$ (Blood Flow from the Heart)** acts like electrical current, shaped by **Heart Rate ($\text{HR}$, bpm)** and **Stroke Volume ($\text{SV}$, mL)**.
+- **$C$ (Arterial Compliance, $\text{mL}/\text{mmHg}$)** acts like a capacitor—elastic, healthy arteries cushion each heartbeat, while stiffer arteries cause wider pressure spikes.
+- **$R$ (Systemic Vascular Resistance, $\text{mmHg}\cdot\text{s}/\text{mL}$)** acts like a resistor—narrowed small vessels make the heart push harder.
+- **$P(t)$ (Arterial Pressure, mmHg)** corresponds to voltage; solving this equation deterministically gives modeled **SBP**, **DBP**, **MAP**, and **Pulse Pressure ($\text{PP} = \text{SBP} - \text{DBP}$)**.
+
+### B. How the Dual Models & Bayesian Fusion Work Together
+
+In real clinics, not every patient arrives with the same paperwork. CardioSynx routes each visit automatically using **two lightweight pure-NumPy models** plus **analytical Bayesian covariance**:
+
+| What the Clinic Has | Active Pipeline | Plain-English Role |
+| :--- | :--- | :--- |
+| **Intake Cuff / EHR + ECG/PPG** *(Normal clinic flow)* | `ehr-prior-v2` (exact Windkessel inverse) + `bayesian_fusion` (uncertainty) + **`cardiosynx_weights.npz` (v2b)** | An earlier BP anchors the prior. The learned model replaces the Bayesian mean. The retained covariance has no established clinical coverage. |
+| **ECG/PPG Sensor Only**  | **`cardiosynx_sensor_weights.npz` (v2)** *(with $\pm 5\sigma$ cross-device clamping)* | Experimental cuff-free estimate with a separate longitudinal filter. Confirm BP independently. |
+| **Intake EHR / Cuff Only** *(Before first scan)* | **`ehr-prior-v2-windkessel-calibrated`** | Seeds the state from a recorded measurement and assumptions. Reconstructing that pressure is a mathematical check. |
+
+Mathematically, quality-weighted Gaussian fusion scales each source's inverse covariance by its data-quality score $q_p, q_s \in [0, 1]$:
+
+$$
+\Sigma_{\text{post}}^{-1} = q_p \Sigma_p^{-1} + q_s \Sigma_s^{-1}, \qquad
+\mu_{\text{post}} = \Sigma_{\text{post}}\!\left(q_p \Sigma_p^{-1}\mu_p + q_s \Sigma_s^{-1}\mu_s\right)
+$$
+
+### C. Simulations, check-ins and specialist review
+
+The [assistant](app/services/assistant.py) and [interview policy](agents/dialogue.py) cover the boundaries between conversation, the numerical solver, the offline gateway and clinical review. A forward simulation varies selected parameters and computes BP. An inverse simulation fits R and C to supplied pressure targets. Neither estimates a treatment effect.
+
+Check-ins use predefined questions and safety rules. The optional language parser proposes structured changes for confirmation. The specialist PDF uses recorded evidence and separately labelled scenarios. An assigned clinician can acknowledge a specific PDF through the portal.
+
+---
+
+## 5. Where We Stand Today: Multi-Hospital Benchmark Results
+
+The [paired audit](benchmark/cardiosynx_audit.py) compared all methods on the same windows after reserving the first stored arterial reference for each person as a calibration proxy. Values below are combined systolic and diastolic **per-window RMSE in mmHg**. Lower is better.
+
+| Held-out windows | Sensors alone | Bayesian fusion with benchmark quality | Sensors and prior (v2b) | Linear intake BP and heart rate |
+| --- | ---: | ---: | ---: | ---: |
+| MIMIC-BP, 230 people, 6,668 windows | 14.52 | 14.14 | 13.15 | **12.93** |
+| VitalDB, 30 people, 242 windows | 25.46 | 21.91 | **16.11** | 17.93 |
+
+Recomputing MIMIC-BP signal quality from the waveforms raised Bayesian error to 16.89 mmHg. Other VitalDB patients contributed to v2b training. These data cannot establish accuracy in a local clinic or the ability to track changes across visits.
+
+### Historical benchmark results
+
+The following table and figure predate the mixed BP category correction. Patient averages and separately selected segments answer different questions from the paired comparison above.
+
+| Real-Human Benchmark Cohort | Population Baseline | Sensor-Only (`v2` CalFree) | Bayesian Fusion | **CardioSynx `v2b` (Promoted)** | Gain vs. Baseline |
+| :--- | :---: | :---: | :---: | :---: | :--- |
+| **MIMIC-BP** *(230 unseen ICU)* — Pat. Combined BP RMSE | `11.08 mmHg` | `10.33 mmHg` | `9.67 mmHg` | **`8.39 mmHg`** | **−24.3% RMSE** *(−30.4 mmHg vs. v1)* |
+| **MIMIC-BP** — Segment SBP / DBP MAE | `13.95 / 9.38` | `13.44 / 8.97` | `13.68 / 8.00` | **`12.59 / 7.42 mmHg`** | **BHS Grade C on DBP** (`+0.73` DBP bias) |
+| **VitalDB** *(30 held-out patients with EHR)* — Pat. BP RMSE | `17.46 mmHg` | `19.90 mmHg` | `16.28 mmHg` | **`11.29 mmHg`** *(100% zero-shot `v2a`: `11.97`)* | **−35.3% vs. baseline**; **−43.3% vs. sensor-only** |
+| **VitalDB** — Segment SBP / DBP MAE | `21.19 / 11.89` | `22.85 / 12.75` | `17.21 / 10.44` | **`14.99 / 8.58 mmHg`** | **−29.3% SBP MAE / −27.8% DBP MAE** |
+| **Heart Rate Tracking** *(Pearson $r$)* | — | `0.980` (M) / `0.987` (V) | `0.974` (M) / `0.707` (V) | **`0.980` (MIMIC) / `0.991` (VitalDB)** | Correlation with recorded HR |
+
+<p align="center">
+  <img src="assets/fig5_v2_benchmark_results.png" alt="Promoted CardioSynx v2 Multi-Hospital Benchmark Results on MIMIC-BP and External VitalDB" width="94%">
+</p>
+
+**Additional verified quality gates:**
+- **Cross-Device Portability:** Input $\pm 5\sigma$ clamping + raw-gain invariance eliminated `+46.8σ` PPG amplitude saturation across monitors (`111.22 → 20.99 mmHg` zero-shot on VitalDB).
+- **Synthetic parameter checks**. Stroke volume recovery is weak (`R r = 0.702`, `C r = 0.949`, `HR r = 0.968`, `SV r = +0.018`) and Level-1 Kalman filter Gate 4 (`+0.038 mmHg` vs. `+0.25 mmHg` cap).
+- **Exact NumPy Serving Parity:** MindSpore 2.10 `.ckpt` ↔ pure-NumPy `.npz` max relative difference $\le 2.00 \times 10^{-5}$.
+
+> **Research use only.** This prototype requires prospective validation on the intended devices and patients. A benchmark error grade does not demonstrate clinical accuracy. Compare repeat visits against independent cuff readings before using estimated changes in care.
+
+---
+
+## 6. Built for Real-World Constraints
+
+| Constraint | Prototype approach | What remains to verify |
+| :--- | :--- | :--- |
+| Equipment cost | Shared sensor kit with a parts target below US$60 | Document local assembly, consumables and cost per completed follow-up. |
+| Server resources | Exported NumPy weights plus feature statistics total about 72 kB | Measure full service memory and cost under clinic traffic. |
+| Limited connectivity | Queue encrypted 30-second packets and match returned reports to captures | Test interruptions, battery loss and shared devices in clinics. |
+| Patient access | Staff can review the chart and configure reminders by SMS or push | Confirm delivery, consent and language preferences locally. |
+| Hosting | Render configuration today with a proposed Huawei Cloud deployment | Test PostgreSQL migrations, recovery and access controls on the target service. |
+
+---
+
+## 7. What Is Inside This Repository
+
+| Folder / File | Purpose |
+| :--- | :--- |
+| [`app/`](app/) | FastAPI backend, routers (`auth`, `hospitals`, `patients`, `devices`, `edge`, `assistant`, `notifications`, `telemetry`), SQLAlchemy models, RBAC, PDF dossier generator, and numeric claim verifier |
+| [`sensor/`](sensor/) | Binary `CTB1` packet codec (`binary_packet_schema.py`), waveform validation, synthetic ECG/PPG generator, and 12-feature morphological/PTT extractor |
+| [`ehr/`](ehr/) | Structured clinical vitals/lab compiler, ACC/AHA & CKD-EPI clinical scores, data-quality checks, and Windkessel-calibrated EHR prior (`ehr/prior_model.py`) |
+| [`fusion/`](fusion/) | Quality-weighted 4D Gaussian precision fusion (`bayesian_fusion.py`) |
+| [`physiology/`](physiology/) | Exact 2-element numerical Windkessel ODE solver (`numerical_windkessel.py`) shared across training, live serving, and counterfactual simulation |
+| [`twin/`](twin/) | Event-sourced longitudinal Digital Twin engine, pure-NumPy / MindSpore inference entry point (`sensor_observation.py`), Kalman state filter, and Level-1 evaluation |
+| [`agents/`](agents/) | Structured interview policy and optional language parsing clients. Simulation and review logic live in [app/services](app/services/) |
+| [`training/`](training/) | MindSpore 2.10 training pipelines for sensor-only (`train_sensor_model.py`) and multi-hospital prior-aware (`train_prior_aware_real.py`) models |
+| [`benchmark/`](benchmark/) | Zero-leakage multi-hospital benchmark suite (`MIMIC-BP`, `VitalDB`, `PulseDB`, `synthetic`, and `--suite hardware` `.ctb1` pilot harness) with IEEE 1708, AAMI/ISO 81060-2, and BHS metrics |
+| [`deployment/`](deployment/) | Runtime config, SHA-256 [`artifact_manifest.json`](deployment/artifact_manifest.json), OBS/S3 raw-packet store, and `/health/live` + `/health/ready` checks |
+| [`migrations/`](migrations/) | Alembic PostgreSQL schema migrations (`0001_initial` through `0007_dossier_and_notifications`) |
+| [`scripts/`](scripts/) | Pure-NumPy weight exporter (`export_numpy_weights.py`), live smoke tests (`docker_smoke_test.py`), and gitignore/security audits |
+| [`tests/`](tests/) | Automated tests covering physiology, recovery, Level-1 Gate 4, EHR priors, Bayesian fusion, benchmarks, API, auth, and database flows |
+| [`assets/`](assets/) | Diagrams and benchmark visuals displayed in this README |
+
+---
+
+## 8. Quick Start, Testing & Benchmarking
+
+### Run Locally in Slim 512 MB Mode (No Docker or MindSpore Needed)
+
+```powershell
+pip install -r requirements-render.txt
+
+$env:CARDIOTWIN_SLIM_MODE="true"
+$env:CARDIOTWIN_INFERENCE_BACKEND="numpy"
+$env:CARDIOTWIN_MODEL_DIR="."
+$env:CARDIOTWIN_AUTH_REQUIRED="true"
+$env:CARDIOTWIN_JWT_SECRET="local-dev-secret"
+
+uvicorn app.main:app --host 127.0.0.1 --port 8000 --workers 1
 ```
-┌────────────────────────────────────────────────────────────────────────┐
-│                   HARDWARE & DATA ACQUISITION LAYER                    │
-│                                                                        │
-│   AD8232 (ECG)          MAX30100/MAX30102 (PPG)      SpO2 & Body Temp  │
-│  (Analog Lead-I)           (Red & IR Optical)          (MAX30102 /     │
-│         │                          │                   Thermistor)     │
-│         └───────────┬──────────────┘                        │          │
-│                     ▼                                       │          │
-│        ESP32 Edge Microcontroller                           │          │
-│      - Hardware Timer Sampling: 125 Hz                      │          │
-│      - Synchronous Framing: 30s Chunks                      │          │
-│      - Binary Packet Serialization: "CTB1"                  │          │
-└─────────────────────┬───────────────────────────────────────┼──────────┘
-                      │                                       │
-                      ▼                                       │
-┌────────────────────────────────────────────────────────┐    │
-│                  EDGE / APP TRANSPORT                  │    │
-│                                                        │    │
-│   Mobile App (Flutter / React Native)                  │    │
-│   - Receives BLE packets from ESP32                    │    │
-│   - Bridges to Cloud via HTTPS Chunk or WebSocket Stream    │
-└─────────────────────┬───────────────────────────────────────┼──────────┘
-                      │                                       │
-                      ▼                                       ▼
-┌────────────────────────────────────────────────────────────────────────┐
-│                      HUAWEI CLOUD BACKEND LAYER                        │
-│                                                                        │
-│  1. Ingestion & Validation (`sensor/binary_packet.py`):                │
-│     - Validates Magic `CTB1`, checksums, and 125 Hz sample rates.      │
-│     - Extracts synchronized ECG & PPG arrays.                          │
-│                                                                        │
-│  2. Feature Extraction (`sensor/feature_extraction.py`):               │
-│     - Computes Pulse Transit Time (PTT) between R-peak and PPG foot.   │
-│     - Extracts 12 morphological features (augmentation index, dicrotic │
-│       notch, crest time, pulse width, heart rate variability).         │
-│     - Vital signs (SpO2, Temp) stored in Patient Vitals Log.           │
-│                                                                        │
-│  3. Model Inference (`training/models.py` - `cardiosynx.ckpt`):         │
-│     - 21D Input: [12 Waveform Features + 4 EHR Means + 4 EHR Sigmas    │
-│                   + 1 EHR Prior Quality]                               │
-│     - Predicts 4-parameter latent state: θ = [R, C, HR, SV]            │
-│                                                                        │
-│  4. 0D Windkessel ODE Solver (`physiology/numerical_windkessel.py`):   │
-│     - Solves: C · dP/dt + P/R = Q(t)                                   │
-│     - Reconstructs continuous aortic pressure curve.                   │
-│     - Exact calculation of SBP, DBP, MAP, PP.                          │
-│                                                                        │
-│  5. MoBayes Clinical Reasoning & Verbalizer (`twin/analysis_layer.py`): │
-│     - Tier 1: Deterministic Physics & Bayesian State Tracking          │
-│     - Tier 2: Deterministic Guidelines Engine (AHA/ACC, ESC, Red Flags)│
-│     - Tier 3: Audience-Specific Verbalizer (Patient / Clinician / MD)  │
-└────────────────────────────────────────────────────────────────────────┘
-```
 
-### The 2-Element Windkessel Differential Equation
-Continuous aortic pressure $P(t)$ is modeled as a resistive-capacitive circuit coupled to ventricular ejection $Q(t)$:
-$$C \frac{dP(t)}{dt} + \frac{P(t)}{R} = Q(t)$$
-where:
-- $R$: Systemic Vascular Resistance ($\text{mmHg}\cdot\text{s}/\text{mL}$)
-- $C$: Total Arterial Compliance ($\text{mL}/\text{mmHg}$)
-- $\text{HR}$: Heart Rate ($\text{bpm}$)
-- $SV$: Stroke Volume ($\text{mL}$)
+Open **`http://127.0.0.1:8000/docs`** for the interactive OpenAPI Swagger UI (or visit the live deployment at **[https://cardiovascular-dt.onrender.com/docs](https://cardiovascular-dt.onrender.com/docs)**).
 
-Exact numerical integration provides systolic ($P_{\max}$), diastolic ($P_{\min}$), mean arterial pressure ($\text{MAP}$), and pulse pressure ($\text{PP} = \text{SBP} - \text{DBP}$).
+### Run Automated Tests
 
----
-
-## 2. Multi-Tier MoBayes Clinical Architecture
-
-CardioTwin strictly adheres to the **MoBayes Separation Principle** (*Kesmen et al., arXiv:2604.20022*): **deterministic mathematical solvers and clinical guideline rules always run first; language models (SLMs/LLMs) act strictly as secondary verbalizers**.
-
-```
-                           ┌────────────────────────┐
-                           │   Digital Twin State   │
-                           │ θ = [R, C, HR, SV]     │
-                           └───────────┬────────────┘
-                                       │
-                                       ▼
-                     ┌──────────────────────────────────┐
-                     │ Deterministic Biophysical Solver │
-                     │ Exact SBP, DBP, MAP, PP          │
-                     └──────────┬────────────┬──────────┘
-                                │            │
-            ┌───────────────────┘            └──────────────────┐
-            ▼                                                   ▼
-┌───────────────────────┐                           ┌────────────────────────┐
-│ Tier 1: Patient Layer │                           │ Tier 2: Clinician      │
-│ - 8th-grade reading   │                           │ - Windkessel R, C, SV  │
-│ - Non-medical terms   │                           │ - Arterial stiffness   │
-│ - DASH Diet & sodium  │                           │ - Model caveats        │
-│ - Red flag triggers   │                           │ - What-if simulation   │
-└───────────────────────┘                           └───────────┬────────────┘
-                                                                │
-                                                                ▼
-                                                    ┌────────────────────────┐
-                                                    │ Tier 3: Cardiologist   │
-                                                    │ - 24h Diurnal dipping  │
-                                                    │ - PTT wave dynamics    │
-                                                    │ - CKD-EPI eGFR & ASCVD │
-                                                    │ - Promoted simulations │
-                                                    │ - CDS consult note     │
-                                                    └────────────────────────┘
-```
-
-- **Tier 1 (Patient Summary)**: 8th-grade reading level, non-medical language, DASH dietary targets ($< 1500\text{ mg/day}$ sodium limit), aerobic activity guidance, and calm red-flag escalation warnings.
-- **Tier 2 (Clinician Summary & What-If Simulations)**: Technical hemodynamics, vascular compliance alert ($C < 0.8\text{ mL/mmHg}$), inverse Windkessel Levenberg-Marquardt solver, and scenario promotion workflow.
-- **Tier 3 (Specialist Cardiologist Dossier)**: End-of-day specialist consultation package (`GET /patients/{id}/cardiologist-dossier`) aggregating 24h circadian blood pressure dipping, PTT pulse wave dynamics, CKD-EPI 2021 race-free eGFR, 10-year ASCVD risk score, and promoted simulations.
-- **Numeric Claim Verifier (`app/services/claim_verifier.py`)**: Scans all natural language generated by Ollama/SLM. If even a single number deviates from the true mathematical output, the system discards the LLM text and falls back to deterministic rules.
-
----
-
-## 3. Real-Time Telemetry & Transport Layer
-
-- **Bi-directional WebSocket Telemetry (`/ws/telemetry/{patient_id}`)**:
-  - Connects wearable devices, mobile bridges, and live doctor monitoring dashboards.
-  - Supports role-based WebSocket sessions (`publisher` vs `subscriber`).
-  - Broadcasts raw synchronized ECG/PPG waveforms and instantaneous vitals.
-- **Auto-Decimation Safety Guard**:
-  - While hardware handles primary downsampling ($1000\text{ Hz} \to 125\text{ Hz}$), the backend automatically and safely decimates un-downsampled signals with zero CPU overhead for compliant packets.
-- **Historical Aggregate Trends (`GET /patients/{patient_id}/vitals/trends`)**:
-  - Aggregates multi-day telemetry into statistical buckets ($\text{min}, \text{mean}, \text{max}$) over `24h`, `7d`, and `30d` windows at hourly or daily resolution to feed mobile and web line charts.
-
----
-
-## 4. Hospital Tenancy, Triage & Doctor Pairing
-
-- **Cryptographic Hospital Link Codes (`/hospitals/{id}/link-codes`)**:
-  - Multi-use or single-use secure pairing codes with configurable TTL (e.g. 7 days).
-  - Enables patients to claim codes (`POST /users/link-hospital` or `/me/link-hospital`) and automatically assign their attending cardiologist.
-- **Real-Time Clinical Triage Engine (`GET /hospitals/{hospital_id}/triage`)**:
-  - Automatically sorts all hospital patients by ACC/AHA 2017 risk tiers:
-    - `Crisis`: $\text{SBP} \ge 180$ or $\text{DBP} \ge 120\text{ mmHg}$.
-    - `Stage 2`: $\text{SBP} \ge 140$ or $\text{DBP} \ge 90\text{ mmHg}$.
-    - `Stage 1`: $\text{SBP} \in [130, 140)$ or $\text{DBP} \in [80, 90)\text{ mmHg}$.
-    - `Elevated`: $\text{SBP} \in [120, 130)$ and $\text{DBP} < 80\text{ mmHg}$.
-    - `Normal`: $\text{SBP} < 120$ and $\text{DBP} < 80\text{ mmHg}$.
-  - Real-time arrhythmia threshold alerts (Tachycardia $> 120\text{ bpm}$, Bradycardia $< 45\text{ bpm}$) and stale vitals flags ($> 14\text{ days}$).
-
----
-
-## 5. Docker Deployment & Operations Guide
-
-### Prerequisites
-- Ubuntu 22.04 / 24.04 LTS (or Debian-based Linux)
-- Docker Engine $\ge 24.0$ with Docker Compose v2
-- Access to Docker Hub (for container image publishing)
-
-### Local Full-Stack Deployment
 ```bash
-# 1. Clone repository and set environment variables
+pytest tests/ehr/ tests/fusion/ tests/physiology/ tests/sensor/ tests/twin/ tests/benchmark/
+pytest tests/api/
+```
+
+### Run the multi-hospital research benchmark suite
+
+```bash
+# Score active pure-NumPy weights across MIMIC-BP (CalFree + CalBased), VitalDB, and synthetic recovery
+python -m benchmark.run_benchmark --suite all --fail-on-leakage
+
+# Score prospective ESP32 / ADS1292R / MAX30102 cuff-paired hardware pilot recordings (.ctb1)
+python -m benchmark.run_benchmark --suite hardware --hardware-dir path/to/pilot_recordings
+```
+
+### Run Full Docker Compose Stack (API + PostgreSQL + MinIO + Migrations)
+
+```bash
 cp .env.example .env
-
-# 2. Stage model artifacts
 ./scripts/stage_models.sh
-
-# 3. Start PostgreSQL, MinIO, API, and Alembic migrations
 docker compose up --build -d
 ```
 
-### Services Started:
-| Service | Container Port | Host Port | Purpose |
-| :--- | :---: | :---: | :--- |
-| `api` | `8000` | `8000` | CardioTwin FastAPI backend service |
-| `db` | `5432` | `5432` | PostgreSQL 16 durable patient store |
-| `minio` | `9000` / `9001` | `9000` / `9001` | S3-compatible encrypted object storage |
-| `migrate` | — | — | Runs `alembic upgrade head` before API starts |
-| `ollama` | `11434` | — | Optional local SLM (profile: `ollama`) |
-
-### Health Check Probes:
-- `GET /health/live`: Fast process liveness probe.
-- `GET /health/ready`: Validates PostgreSQL, MinIO, and model artifact readiness.
-- `GET /health`: Comprehensive JSON diagnostics of all internal components.
-
-### Build and Push to Docker Hub:
-```bash
-# Log in to Docker Hub
-docker login
-
-# Build multi-arch image and push to Docker Hub
-DOCKER_IMAGE=your-dockerhub-username/cardiotwin-api ./scripts/docker_push.sh
-```
-
 ---
 
-## 6. Local Testing & Verification
-
-Run the entire end-to-end test suite:
-```bash
-# Run all API, triage, assistant, dossier, and telemetry tests
-pytest tests/api/
-
-# Run complete physiological digital twin and ODE Windkessel tests
-pytest tests/twin/
-```
-
-*All 280+ tests run deterministically with zero mock leakage.*
-
----
-
-## 7. Research Citation & Disclaimer
-
-```bibtex
-@article{cardiotwin2026,
-  title={CardioTwin: A Continuous Cardiovascular Digital Twin with MoBayes Biophysical Grounding},
-  author={CardioTwin Research Team},
-  year={2026}
-}
-```
-
-*Disclaimer: CardioTwin is designed for research and clinical decision support. Final diagnostic and therapeutic discretion rests strictly with the attending physician.*
+*Built to make proactive cardiovascular care accessible, explainable, and affordable*

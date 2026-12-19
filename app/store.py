@@ -119,13 +119,22 @@ class PatientStore:
             self.audit.append(patient_id, "sensor_observation",
                               {"observation": obs})
             patient["observations"].append(obs)
-            patient["observations"] = patient["observations"][-50:]
+            obs_list = patient["observations"][-50:]
+            cutoff_idx = max(0, len(obs_list) - 5)
+            for idx in range(cutoff_idx):
+                item = obs_list[idx]
+                if isinstance(item, dict) and item.get("waveform_preview"):
+                    trimmed = dict(item)
+                    trimmed["has_waveform_preview"] = True
+                    trimmed.pop("waveform_preview", None)
+                    obs_list[idx] = trimmed
+            patient["observations"] = obs_list
             patient["updated_at"] = time.time()
 
     def latest_observation(self, patient_id: str) -> Optional[Dict[str, Any]]:
         with self._lock:
             obs = self._patients.get(patient_id, {}).get("observations") or []
-            return obs[-1] if obs else None
+            return next((row for row in reversed(obs) if not row.get("historical")), None)
 
     def get_observation(self, patient_id: str,
                         observation_id: str) -> Optional[Dict[str, Any]]:

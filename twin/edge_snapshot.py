@@ -156,7 +156,10 @@ def run_edge_fast_path(edge: EdgeState, ecg: np.ndarray, ppg: np.ndarray,
     edge can label what it shows. Raises ObservationError when the window
     cannot be trusted (the edge must not guess on broken signal).
     """
-    theta, obs_cov = sensor_observation.observe(ecg, ppg, fs)
+    from fusion.bayesian_fusion import MIN_QUALITY
+    theta, obs_cov, quality = sensor_observation.observe(ecg, ppg, fs, return_quality=True)
+    if quality < MIN_QUALITY:
+        raise sensor_observation.ObservationError("Repeat the recording after checking contact.")
     x_bar = np.asarray(simulate(float(theta[0]), float(theta[1]),
                                 float(theta[2]), float(theta[3])),
                        dtype=np.float64)
@@ -170,6 +173,7 @@ def run_edge_fast_path(edge: EdgeState, ecg: np.ndarray, ppg: np.ndarray,
         "physiologically_plausible": bool(is_plausible(x_bar)),
         "snapshot_age_hours": edge.age_hours(as_of) if as_of > 0.0 else 0.0,
         "stale": edge.is_stale(as_of),
-        "note": ("approximate local reading from the cached snapshot; the "
-                 "cloud's filtered (and prior-aware) State is authoritative"),
+        "mode": "sensor_only", "quality": quality, "clinically_validated": False,
+        "note": ("Provisional local reading from this capture. The cached snapshot "
+                 "is for age tracking only. Confirm BP with a validated cuff."),
     }

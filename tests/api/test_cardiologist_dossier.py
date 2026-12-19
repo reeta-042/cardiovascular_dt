@@ -54,6 +54,7 @@ class CardiologistDossierApiTests(unittest.TestCase):
             json={
                 "patient_id": patient_id,
                 "full_name": "Eleanor Vance",
+                "consent_status": "granted",
                 "date_of_birth": "1965-04-12",
                 "sex": "female",
                 "assigned_doctor_id": doctor_id,
@@ -113,7 +114,10 @@ class CardiologistDossierApiTests(unittest.TestCase):
             p_row.twin_state = twin_state.to_dict()
             session.commit()
         if hasattr(store, "_patient"):
-            store._patient(patient_id)["twin_state"] = twin_state.to_dict()
+            try:
+                store._patient(patient_id)["twin_state"] = twin_state.to_dict()
+            except TypeError:
+                pass
 
         # 4. Create and promote a what-if simulation to the cardiologist
         what_if_res = self.client.post(
@@ -152,7 +156,7 @@ class CardiologistDossierApiTests(unittest.TestCase):
         self.assertEqual(dossier["patient_id"], patient_id)
         self.assertEqual(dossier["hospital_id"], hospital_id)
         self.assertEqual(dossier["assigned_doctor"]["doctor_id"], doctor_id)
-        self.assertEqual(dossier["dossier_version"], "cardiologist-tier3-v1")
+        self.assertEqual(dossier["dossier_version"], "cardiologist-tier3-v2")
 
         # Assert hemodynamics
         hemo = dossier["hemodynamics"]
@@ -160,18 +164,19 @@ class CardiologistDossierApiTests(unittest.TestCase):
         self.assertAlmostEqual(hemo["C_arterial_compliance"], 0.65, places=2)
         self.assertIn("SBP", hemo["pressures"])
         self.assertIn("DBP", hemo["pressures"])
+        self.assertIsNone(hemo["estimated_tpri"])
         self.assertGreater(hemo["cardiac_output_l_per_min"], 3.0)
 
-        # Assert vascular compliance stiffening alert
+        # A latent number alone cannot establish arterial stiffening.
         vasc = dossier["vascular_compliance"]
-        self.assertTrue(vasc["stiffening_alert"])
-        self.assertIn("Severe Arterial Stiffening", vasc["category"])
+        self.assertFalse(vasc["stiffening_alert"])
+        self.assertIn("Unverified", vasc["category"])
 
         # Assert PTT dynamics
         ptt = dossier["ptt_dynamics"]
         self.assertTrue(ptt["available"])
         self.assertAlmostEqual(ptt["mean_ptt_ms"], 143.8, places=1)
-        self.assertIn("Shortened PTT", ptt["stiffness_indicator"])
+        self.assertIn("pre-ejection", ptt["stiffness_indicator"])
 
         # Assert EHR correlates (renal CKD-EPI eGFR and ASCVD risk)
         renal = dossier["ehr_correlates"]["renal_markers"]
@@ -188,7 +193,7 @@ class CardiologistDossierApiTests(unittest.TestCase):
 
         # Assert clinical decision support
         cds = dossier["clinical_decision_support"]
-        self.assertIn("AHA/ACC", cds["source"])
+        self.assertIn("HEARTS", cds["source"])
         self.assertGreater(len(cds["diagnostic_considerations"]), 0)
         self.assertGreater(len(cds["pharmacological_considerations"]), 0)
 
@@ -196,7 +201,9 @@ class CardiologistDossierApiTests(unittest.TestCase):
         narrative = dossier["specialist_consult_narrative"]
         self.assertIn("text", narrative)
         self.assertIn("CARDIOLOGY SPECIALIST CONSULTATION DOSSIER", narrative["text"])
-        self.assertIn("Severe Arterial Stiffening", narrative["text"])
+        self.assertNotIn("Severe Arterial Stiffening", narrative["text"])
+        self.assertIn("Confirm with a validated cuff", narrative["text"])
+        self.assertIn("care_plan", dossier)
 
     def test_dossier_requires_twin_state(self):
         doctor, doc_headers = self._register("cardiodoc2")
@@ -206,7 +213,7 @@ class CardiologistDossierApiTests(unittest.TestCase):
         self.client.post(
             f"/hospitals/{hospital_id}/patients",
             headers=doc_headers,
-            json={"patient_id": patient_id, "full_name": "No State"},
+            json={"patient_id": patient_id, "full_name": "No State", "consent_status": "granted"},
         )
 
         res = self.client.get(

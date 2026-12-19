@@ -1,12 +1,24 @@
 """Tests for the twin-history prognosis adapter."""
 
 import unittest
+from unittest.mock import patch
 
 from twin.prognosis import assess
 from twin.state_schema import EHRUpdateEvent
 
 
 class PrognosisTests(unittest.TestCase):
+    def test_missing_bp_cannot_be_replaced_by_a_twin_estimate(self):
+        events = [
+            EHRUpdateEvent(patient_id="a", timestamp=1_700_000_000 + i * 86400,
+                           static={"heart_rate": 76, "sbp": 120, **({"dbp": 75} if i else {})})
+            for i in range(3)
+        ]
+        with patch("twin.prognosis.os.path.exists", return_value=True):
+            result = assess(events)
+        self.assertEqual(result["status"], "not_ready")
+        self.assertEqual(result["visits_used"], 2)
+
     def test_empty_history_is_not_ready(self):
         result = assess([])
         self.assertEqual(result["status"], "not_ready")

@@ -1,0 +1,6 @@
+# Python gateway for CTB1 capture checks, local storage and authenticated sync.
+# No model weights, inference framework, server or OCR stack required.
+numpy==1.26.4
+scipy==1.13.1
+httpx==0.28.1
+cryptography==45.0.7

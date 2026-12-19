@@ -15,7 +15,7 @@ from _recovery_common import AVAILABLE, CORR_FLOORS, SPREAD_RATIO_FLOORS, evalua
 
 CANDIDATES = [
     ("backbone_pretrained.ckpt", "pretrained"),
-    ("backbone_features_best.ckpt", "fine-tuned (canonical deploy artifact)"),
+    ("cardiosynx_sensor.ckpt", "fine-tuned (canonical deploy artifact)"),
 ]
 
 

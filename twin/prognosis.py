@@ -14,9 +14,7 @@ import numpy as np
 import pandas as pd
 
 from ehr.clinical_scores import bp_category
-from physiology.numerical_windkessel import simulate
 from training.features import build_longitudinal_features
-from twin.engine import TwinEngine
 from twin.state_schema import EHRUpdateEvent, Event
 
 _ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
@@ -44,25 +42,20 @@ def _result(status: str, confidence: str, reason: str,
 
 
 def _history_rows(events: Iterable[Event]) -> List[Dict[str, Any]]:
-    """Project EHR events and replayed states into longitudinal feature rows."""
-    ordered = list(events)
-    if not ordered:
-        return []
-    patient_id = ordered[0].patient_id
-    engine = TwinEngine(patient_id)
+    """Use recorded BP pairs only. Sensor estimates cannot become outcome labels."""
     rows: List[Dict[str, Any]] = []
-    for event in ordered:
-        state = engine.apply(event)
+    for event in events:
         if not isinstance(event, EHRUpdateEvent):
             continue
-        pressure = np.asarray(simulate(*state.theta_mean), dtype=np.float64)
-        static = dict(event.static)
+        static = event.static
+        if any(static.get(name) is None for name in ("sbp", "dbp", "heart_rate")):
+            continue
         row = {
-            "patient_id": patient_id,
+            "patient_id": event.patient_id,
             "visit_date": pd.to_datetime(event.timestamp, unit="s", utc=True),
-            "sbp": float(static.get("sbp", pressure[0]) or pressure[0]),
-            "dbp": float(static.get("dbp", pressure[1]) or pressure[1]),
-            "heart_rate": float(state.theta_mean[2]),
+            "sbp": float(static["sbp"]),
+            "dbp": float(static["dbp"]),
+            "heart_rate": float(static["heart_rate"]),
             "total_chol": float(static.get("total_chol", 0.0) or 0.0),
             "hdl": float(static.get("hdl", 0.0) or 0.0),
             "ldl": float(static.get("ldl", 0.0) or 0.0),
@@ -95,12 +88,18 @@ def assess(events: Iterable[Event], model_path: str = MODEL_PATH
     rows = _history_rows(events)
     if not rows:
         return _result("not_ready", "low", "no EHR visits are available")
-    confidence = "high" if len(rows) >= MIN_HISTORY_VISITS else "low"
+    confidence = "low"
     history_note = None
     if len(rows) < MIN_HISTORY_VISITS:
         history_note = (
             f"only {len(rows)} prior visit(s) available; at least "
             f"{MIN_HISTORY_VISITS} were used by the training contract")
+        return _result("not_ready", confidence, "insufficient recorded visits",
+                       visits_used=len(rows), history_caveat=history_note)
+    if len({row["visit_date"].date() for row in rows[-MIN_HISTORY_VISITS:]}) < MIN_HISTORY_VISITS:
+        return _result("not_ready", confidence, "repeat readings on the same day",
+                       visits_used=len(rows))
+    rows = rows[-MIN_HISTORY_VISITS:]
     if not os.path.exists(model_path):
         return _result("not_ready", confidence,
                        "trajectory model artifact is unavailable",

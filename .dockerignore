@@ -39,6 +39,20 @@ papers to be reviewed
 archive
 readmes
 docs
+submission
+**/*.[dD][oO][cC]
+**/*.[dD][oO][cC][xXmM]
+**/*.[pP][dD][fF]
+**/*.pptx
+**/*.xlsx
+**/*.ctb1
+**/*.apk
+**/*.mp4
+**/*.zip
+**/~$*
+**/*.md
+benchmark/*_results.txt
+assets
 *.csv
 *.parquet
 *.npz
@@ -53,8 +67,10 @@ docs
 *.pth
 *.safetensors
 # Serving artifacts verified and copied into the runtime image.
-!backbone_features_best.ckpt
+!cardiosynx_sensor.ckpt
 !cardiosynx.ckpt
+!cardiosynx_sensor_weights.npz
+!cardiosynx_weights.npz
 !deploy_feature_stats.npz
 !phi_M_surrogate.ckpt
 !phi_M_norm_stats.npz

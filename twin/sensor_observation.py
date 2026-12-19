@@ -30,6 +30,7 @@ cheap and CPU-only.
 
 from __future__ import annotations
 
+import importlib.util
 import math
 import os
 from typing import Any, Dict, Optional, Sequence, Tuple
@@ -38,7 +39,6 @@ import numpy as np
 
 from sensor.feature_extraction import (
     FEATURE_NAMES,
-    extract_features_one,
     extract_features_with_quality,
 )
 from twin.state_schema import MIN_WINDOW_SECONDS
@@ -51,8 +51,10 @@ N_FEATURES = len(FEATURE_NAMES)
 _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 _MODEL_DIR = os.environ.get("CARDIOTWIN_MODEL_DIR") or _ROOT
 _DATA_DIR = os.environ.get("CARDIOTWIN_DATA_DIR") or _ROOT
-CHECKPOINT_PATH = os.path.join(_MODEL_DIR, "backbone_features_best.ckpt")
+CHECKPOINT_PATH = os.path.join(_MODEL_DIR, "cardiosynx_sensor.ckpt")
 CARDIOSYNX_CHECKPOINT_PATH = os.path.join(_MODEL_DIR, "cardiosynx.ckpt")
+BACKBONE_WEIGHTS_PATH = os.path.join(_MODEL_DIR, "cardiosynx_sensor_weights.npz")
+CARDIOSYNX_WEIGHTS_PATH = os.path.join(_MODEL_DIR, "cardiosynx_weights.npz")
 FEATURE_STATS_PATH = os.path.join(_MODEL_DIR, "deploy_feature_stats.npz")
 VAL_FEATURES_PATH = os.path.join(
     _DATA_DIR, "cardiotwin_population_data", "val_features.npz")
@@ -69,10 +71,10 @@ _SPANS = THETA_BOUNDS[:, 1] - THETA_BOUNDS[:, 0]
 # Precomputed with calibrate() using the serving checkpoint. The source
 # datasets are for offline calibration and tests, not runtime inference.
 _DEPLOYED_VARIANCES = {
-    "HR": 25.030862177540062,
-    "R": 0.13966007632858454,
-    "C": 0.055797755970080506,
-    "SV": 1260.1630243060347,
+    "HR": 20.909024100751186,
+    "R": 0.157317052449849,
+    "C": 0.02943283245645013,
+    "SV": 1377.8492898138882,
 }
 
 _CACHE: Dict[str, Any] = {}
@@ -87,6 +89,51 @@ class ObservationError(ValueError):
 # ---------------------------------------------------------------------------
 # calibration
 # ---------------------------------------------------------------------------
+_WEIGHT_KEYS = (
+    "net.0.weight",
+    "net.0.bias",
+    "net.2.weight",
+    "net.2.bias",
+    "net.3.weight",
+    "net.3.bias",
+)
+
+
+def _use_numpy_backend(npz_path: str) -> bool:
+    """Use pure-NumPy weights when configured or when MindSpore is absent."""
+    backend = os.environ.get("CARDIOTWIN_INFERENCE_BACKEND", "").strip().lower()
+    if backend == "numpy":
+        return True
+    if backend == "mindspore":
+        return False
+    slim = os.environ.get("CARDIOTWIN_SLIM_MODE", "").strip().lower() in {
+        "1", "true", "yes", "on"}
+    if slim and os.path.exists(npz_path):
+        return True
+    return importlib.util.find_spec("mindspore") is None and os.path.exists(npz_path)
+
+
+def _load_npz_mlp(cache_key: str, npz_path: str) -> Dict[str, np.ndarray]:
+    if cache_key in _CACHE:
+        return _CACHE[cache_key]
+    if not os.path.exists(npz_path):
+        raise ObservationError(f"missing exported weight archive: {npz_path}")
+    with np.load(npz_path, allow_pickle=False) as archive:
+        weights = {k: np.asarray(archive[k], dtype=np.float32)
+                   for k in _WEIGHT_KEYS}
+    _CACHE[cache_key] = weights
+    return weights
+
+
+def _numpy_mlp_forward(x: np.ndarray, weights: Dict[str, np.ndarray]) -> np.ndarray:
+    x32 = np.asarray(x, dtype=np.float32)
+    h = np.tanh(x32 @ weights["net.0.weight"].T + weights["net.0.bias"])
+    h = np.tanh(h @ weights["net.2.weight"].T + weights["net.2.bias"])
+    logits = np.clip(h @ weights["net.3.weight"].T + weights["net.3.bias"], -60.0, 60.0)
+    raw = (1.0 / (1.0 + np.exp(-logits))).astype(np.float64)
+    return THETA_BOUNDS[:, 0] + raw * _SPANS
+
+
 def _backbone():
     """Lazily import MindSpore, build FeatureBackbone, load the shipped
     checkpoint, switch to eval mode. Cached."""
@@ -198,14 +245,18 @@ def features_to_theta(features: Sequence[float]) -> np.ndarray:
     if not np.all(np.isfinite(x)):
         raise ObservationError("features contain NaN/Inf")
     mean, std = _feature_stats()
-    xn = (x - mean) / std
+    xn = np.clip((x - mean) / std, -5.0, 5.0)
 
-    import mindspore as ms
-    from mindspore import Tensor
+    if _use_numpy_backend(BACKBONE_WEIGHTS_PATH):
+        weights = _load_npz_mlp("backbone_npz", BACKBONE_WEIGHTS_PATH)
+        theta = _numpy_mlp_forward(xn, weights)
+    else:
+        import mindspore as ms
+        from mindspore import Tensor
 
-    backbone = _backbone()
-    out = backbone(Tensor(xn.astype(np.float32), ms.float32))
-    theta = np.asarray(out.asnumpy(), dtype=np.float64)
+        backbone = _backbone()
+        out = backbone(Tensor(xn.astype(np.float32), ms.float32))
+        theta = np.asarray(out.asnumpy(), dtype=np.float64)
     if theta.shape != x.shape[:1] + (4,) or not np.all(np.isfinite(theta)):
         raise ObservationError(f"backbone returned a bad theta: {theta!r}")
     # the backbone maps through a sigmoid into the physiological ranges by
@@ -252,7 +303,7 @@ def features_and_prior_to_theta(
         raise ObservationError("features or prior contain NaN/Inf")
 
     feature_mean, feature_std = _feature_stats()
-    feature_norm = (x - feature_mean) / feature_std
+    feature_norm = np.clip((x - feature_mean) / feature_std, -5.0, 5.0)
     mean_unit = (mean - THETA_BOUNDS[:, 0]) / _SPANS
     sigma_unit = np.sqrt(np.maximum(np.diag(cov), 0.0)) / _SPANS
     prior_quality = float(np.clip(prior_quality, 0.0, 1.0))
@@ -263,14 +314,18 @@ def features_and_prior_to_theta(
         axis=1,
     )
 
-    import mindspore as ms
-    from mindspore import Tensor
+    if _use_numpy_backend(CARDIOSYNX_WEIGHTS_PATH):
+        weights = _load_npz_mlp("cardiosynx_npz", CARDIOSYNX_WEIGHTS_PATH)
+        theta = _numpy_mlp_forward(model_input, weights)
+    else:
+        import mindspore as ms
+        from mindspore import Tensor
 
-    theta = np.asarray(
-        _cardiosynx_backbone()(Tensor(model_input.astype(np.float32),
-                                      ms.float32)).asnumpy(),
-        dtype=np.float64,
-    )
+        theta = np.asarray(
+            _cardiosynx_backbone()(Tensor(model_input.astype(np.float32),
+                                          ms.float32)).asnumpy(),
+            dtype=np.float64,
+        )
     if theta.shape != (1, 4) or not np.all(np.isfinite(theta)):
         raise ObservationError(f"CardioSynx returned a bad theta: {theta!r}")
     return np.clip(theta[0], THETA_BOUNDS[:, 0], THETA_BOUNDS[:, 1])
@@ -314,12 +369,16 @@ def observe_details(ecg: np.ndarray, ppg: np.ndarray, fs: float = DEFAULT_FS
             f"window too short: {ecg.size} samples < {min_samples}")
     if not (np.all(np.isfinite(ecg)) and np.all(np.isfinite(ppg))):
         raise ObservationError("ecg/ppg contain NaN/Inf")
+    if np.ptp(ecg) == 0 or np.ptp(ppg) == 0:
+        raise ObservationError("Flat ECG or PPG. Check contact and repeat the recording.")
 
     try:
         features, info = extract_features_with_quality(ecg, ppg, fs=float(fs))
     except Exception as exc:  # feature extraction is best-effort
         raise ObservationError(f"feature extraction failed: {exc}") from exc
 
+    if info["hr_fallback"] or info["ptt_fallback"] or not info["quality"] > 0:
+        raise ObservationError("Insufficient paired beats. Check contact and repeat the recording.")
     theta = features_to_theta(features)
     cov = observation_covariance(float(info["quality"]))
     return theta, cov, info

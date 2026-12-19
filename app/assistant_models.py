@@ -6,6 +6,8 @@ from typing import Any, Dict, List, Literal, Optional, Union
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.api_models import CareContext
+
 ActionName = Literal["what_if", "show_current", "list_options", "reset",
                      "clarify", "unsupported"]
 
@@ -25,6 +27,17 @@ class AssistantMessageRequest(BaseModel):
     patient_id: str = Field(min_length=1, max_length=255)
     text: str = Field(min_length=1, max_length=500)
     include_explanation: bool = True
+    use_language_parser: bool = False
+
+
+class InterviewRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    topic: Literal["diet", "activity", "medication"]
+    age: Optional[int] = Field(default=None, ge=0, le=120)
+    answers: CareContext = Field(default_factory=CareContext)
+    skipped: List[Literal["age", "symptoms", "pregnant_or_postpartum", "kidney_disease",
+                          "dietary_restrictions", "salty_seasoning", "activity_restricted",
+                          "moderate_activity_minutes_week", "missed_medication"]] = Field(default_factory=list)
 
 
 class AssistantMessageResponse(BaseModel):
@@ -70,6 +83,12 @@ class WhatIfRequest(BaseModel):
 
 
 class WhatIfResponse(BaseModel):
+    simulation_mode: Literal["inverse_target", "forward"]
+    baseline_timestamp: float
+    baseline_scenario_id: Optional[str] = None
+    pressure_delta_mmhg: Dict[str, float]
+    requested_targets: Dict[str, float]
+    plausible: bool
     scenario_id: str
     patient_id: str
     status: str
@@ -95,6 +114,7 @@ class ScenarioResponse(BaseModel):
     promoted_to_patient: bool = False
     promoted_to_cardiologist: bool = False
     clinician_notes: Optional[str] = None
+    accepted_recommendations: List[str] = Field(default_factory=list)
     promoted_at: Optional[float] = None
     promoted_by_user_id: Optional[str] = None
     created_at: Optional[float] = None
@@ -107,6 +127,7 @@ class ScenarioPromoteRequest(BaseModel):
     share_with_patient: bool = False
     share_with_cardiologist: bool = False
     clinician_notes: Optional[str] = Field(default=None, max_length=1000)
+    accepted_recommendations: Optional[List[str]] = Field(default=None, max_length=20)
 
 
 class ScenarioPromoteResponse(BaseModel):
@@ -115,6 +136,7 @@ class ScenarioPromoteResponse(BaseModel):
     promoted_to_patient: bool
     promoted_to_cardiologist: bool
     clinician_notes: Optional[str] = None
+    accepted_recommendations: List[str] = Field(default_factory=list)
     promoted_at: Optional[float] = None
     promoted_by_user_id: Optional[str] = None
     status: str
