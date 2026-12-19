@@ -108,7 +108,7 @@ export function BleScannerScreen({ navigation }: Props) {
         {connected ? (
           <View style={{ flexDirection: 'row', gap: spacing.sm, marginTop: spacing.lg, alignSelf: 'stretch' }}>
             <Button label="Wearable screen" variant="light" onPress={() => navigation.goBack()} fullWidth={false} style={{ flex: 1 }} />
-            <Button label="Disconnect" variant="secondary" onPress={() => void bleController.disconnect()} fullWidth={false} style={{ flex: 1 }} />
+            <Button label="Disconnect" variant="secondary" onDark onPress={() => void bleController.disconnect()} fullWidth={false} style={{ flex: 1 }} />
           </View>
         ) : (
           <Button
@@ -123,6 +123,7 @@ export function BleScannerScreen({ navigation }: Props) {
           <Button
             label="Show all nearby devices"
             variant="ghost"
+            onDark
             size="sm"
             onPress={() => void bleController.scan(true)}
             style={{ marginTop: 6 }}

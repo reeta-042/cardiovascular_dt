@@ -208,6 +208,7 @@ export function Button({
   disabled,
   icon,
   fullWidth = true,
+  onDark = false,
   style,
 }: {
   label: string;
@@ -218,12 +219,17 @@ export function Button({
   disabled?: boolean;
   icon?: React.ReactNode;
   fullWidth?: boolean;
+  onDark?: boolean;
   style?: ViewStyle;
 }) {
   const palette: Record<string, { bg: string; fg: string; border: string; shadow?: ViewStyle }> = {
     primary: { bg: colors.ink, fg: colors.cream, border: colors.ink, shadow: shadow.raised },
-    secondary: { bg: 'transparent', fg: colors.ink, border: colors.lineStrong },
-    ghost: { bg: 'transparent', fg: colors.ink, border: 'transparent' },
+    secondary: onDark
+      ? { bg: 'rgba(244, 239, 230, 0.08)', fg: colors.cream, border: 'rgba(244, 239, 230, 0.28)' }
+      : { bg: 'transparent', fg: colors.ink, border: colors.lineStrong },
+    ghost: onDark
+      ? { bg: 'transparent', fg: colors.cream, border: 'transparent' }
+      : { bg: 'transparent', fg: colors.ink, border: 'transparent' },
     danger: { bg: colors.primary, fg: colors.white, border: colors.primary },
     success: { bg: colors.accent, fg: colors.white, border: colors.accent },
     light: { bg: colors.cream, fg: colors.ink, border: colors.cream },
@@ -372,7 +378,7 @@ export function Badge({
   dot,
 }: {
   label: string;
-  tone?: 'default' | 'danger' | 'warn' | 'success' | 'primary' | 'violet' | 'ink';
+  tone?: 'default' | 'danger' | 'warn' | 'success' | 'primary' | 'accent' | 'ink';
   dot?: boolean;
 }) {
   const tones: Record<string, { bg: string; fg: string }> = {
@@ -381,7 +387,7 @@ export function Badge({
     warn: { bg: colors.warnSoft, fg: colors.warn },
     success: { bg: colors.successSoft, fg: colors.success },
     primary: { bg: colors.primarySoft, fg: colors.primaryDark },
-    violet: { bg: colors.accentSoft, fg: colors.accentDark },
+    accent: { bg: colors.accentSoft, fg: colors.accentDark },
     ink: { bg: colors.ink, fg: colors.cream },
   };
   const t = tones[tone];

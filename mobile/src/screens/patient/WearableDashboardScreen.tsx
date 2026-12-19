@@ -174,6 +174,7 @@ export function WearableDashboardScreen({ navigation }: Props) {
                   label={device.label || device.model || 'Wearable'}
                   size="sm"
                   variant={selected ? 'light' : 'secondary'}
+                  onDark={!selected}
                   fullWidth={false}
                   onPress={() => setPreferredDeviceId(device.device_id)}
                 />
@@ -215,13 +216,14 @@ export function WearableDashboardScreen({ navigation }: Props) {
           <Button
             label={streaming ? 'Stop live view' : 'Live view'}
             variant="secondary"
+            onDark
             size="sm"
             onPress={toggleLive}
             disabled={!connected || capture.active}
             fullWidth={false}
             style={{ flex: 1 }}
           />
-          <Button label="Find wearable" variant="secondary" size="sm" onPress={openScanner} fullWidth={false} style={{ flex: 1 }} />
+          <Button label="Find wearable" variant="secondary" onDark size="sm" onPress={openScanner} fullWidth={false} style={{ flex: 1 }} />
         </View>
         {streaming ? (
           <AppText variant="micro" color="rgba(244,239,230,0.42)" style={{ marginTop: spacing.sm, lineHeight: 16 }}>
@@ -279,11 +281,25 @@ export function WearableDashboardScreen({ navigation }: Props) {
 
       {lastUpload ? (
         <Card tone={lastUpload.status === 'uploaded' ? 'accent' : lastUpload.status === 'queued' ? 'primary' : 'danger'}>
-          <AppText variant="h3">
-            {lastUpload.status === 'uploaded' ? 'Reading uploaded' : lastUpload.status === 'queued' ? 'Reading saved' : 'Reading could not be saved'}
-          </AppText>
+          <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+            <AppText variant="h3">
+              {lastUpload.status === 'uploaded' ? 'Reading uploaded' : lastUpload.status === 'queued' ? 'Reading saved' : 'Reading could not be saved'}
+            </AppText>
+            {lastUpload.mode ? (
+              <Badge
+                label={lastUpload.mode === 'cardiosynx_prior_aware' ? 'Sensor + earlier record' : 'Sensor only'}
+                tone={lastUpload.mode === 'cardiosynx_prior_aware' ? 'success' : 'warn'}
+              />
+            ) : null}
+          </View>
+          {lastUpload.pressures ? (
+            <AppText variant="h2" style={{ marginTop: 6 }}>
+              {Math.round(lastUpload.pressures.SBP)}/{Math.round(lastUpload.pressures.DBP)} mmHg
+              {typeof lastUpload.hrBpm === 'number' ? ' · ' + Math.round(lastUpload.hrBpm) + ' bpm' : ''}
+            </AppText>
+          ) : null}
           <AppText variant="small" color={colors.inkSoft} style={{ marginTop: 4, lineHeight: 19 }}>
-            {lastUpload.message}
+            {lastUpload.notice || lastUpload.message}
           </AppText>
           {typeof lastUpload.quality === 'number' ? (
             <AppText variant="small" color={colors.inkSoft} style={{ marginTop: 6 }}>

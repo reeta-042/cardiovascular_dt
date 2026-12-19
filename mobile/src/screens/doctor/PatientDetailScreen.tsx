@@ -130,6 +130,7 @@ export function PatientDetailScreen({ navigation, route }: Props) {
               onPress={() =>
                 navigation.getParent<any>()?.navigate('PatientsTab', {
                   screen: 'EhrIntakeForPatient',
+                  initial: false,
                   params: { patientId, patientName },
                 })
               }
@@ -137,6 +138,37 @@ export function PatientDetailScreen({ navigation, route }: Props) {
           }
         />
       ) : null}
+
+      <SectionHeader kicker="Workspace" title="Clinical actions" />
+      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, marginBottom: spacing.md }}>
+        <ActionButton
+          icon="git-compare-outline"
+          label="Run what-if"
+          caption={report ? 'Simulate & promote' : 'Needs baseline report'}
+          onPress={() => {
+            if (!report) {
+              Alert.alert('Baseline report needed', 'Add an EHR reading or record a wearable scan before running a what-if simulation.');
+              return;
+            }
+            navigation.navigate('ClinicianWhatIf', { patientId, patientName });
+          }}
+        />
+        <ActionButton
+          icon="add-circle-outline"
+          label="Add EHR reading"
+          caption="Cuff BP & labs"
+          onPress={() =>
+            navigation.getParent<any>()?.navigate('PatientsTab', {
+              screen: 'EhrIntakeForPatient',
+              initial: false,
+              params: { patientId, patientName },
+            })
+          }
+        />
+        <ActionButton icon="pulse-outline" label="Live monitor" caption="Live waveform sharing" onPress={() => navigation.navigate('LiveTelemetry', { patientId, patientName })} />
+        <ActionButton icon="document-text-outline" label="Cardiologist dossier" caption="Report, PDF & follow-up" onPress={() => navigation.navigate('Dossier', { patientId, patientName })} />
+        <ActionButton icon="shield-checkmark-outline" label="Audit log" caption="Access trail" onPress={() => navigation.navigate('PatientAudit', { patientId, patientName })} />
+      </View>
 
       {report ? (
         <>
@@ -163,7 +195,7 @@ export function PatientDetailScreen({ navigation, route }: Props) {
             />
             <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, marginTop: spacing.md }}>
               <Badge label={titleCase(String(report.clinician_summary?.hemodynamic_assessment?.vascular_resistance_category || 'resistance n/a'))} tone="primary" />
-              <Badge label={titleCase(String(report.clinician_summary?.hemodynamic_assessment?.arterial_compliance_category || 'compliance n/a'))} tone="violet" />
+              <Badge label={titleCase(String(report.clinician_summary?.hemodynamic_assessment?.arterial_compliance_category || 'compliance n/a'))} tone="accent" />
             </View>
             <AppText variant="micro" color={colors.muted} style={{ marginTop: spacing.sm }}>
               Typical model error ±{String(report.clinician_summary?.hemodynamic_assessment?.model_error_rmse_mmhg || '10.6')} mmHg.
@@ -231,14 +263,6 @@ export function PatientDetailScreen({ navigation, route }: Props) {
               {prognosis?.history_caveat || prognosis?.reason || 'No progression estimate available.'}
             </AppText>
           </Card>
-
-          <SectionHeader kicker="Next step" title="Clinical actions" />
-          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm }}>
-            <ActionButton icon="pulse-outline" label="Live monitor" caption="Live waveform sharing" onPress={() => navigation.navigate('LiveTelemetry', { patientId, patientName })} />
-            <ActionButton icon="document-text-outline" label="Cardiologist dossier" caption="Tier 3 report" onPress={() => navigation.navigate('Dossier', { patientId, patientName })} />
-            <ActionButton icon="git-compare-outline" label="Run what-if" caption="Simulate & promote" onPress={() => navigation.navigate('ClinicianWhatIf', { patientId, patientName })} />
-            <ActionButton icon="shield-checkmark-outline" label="Audit log" caption="Access trail" onPress={() => navigation.navigate('PatientAudit', { patientId, patientName })} />
-          </View>
 
           <AppText variant="micro" color={colors.mutedLight} style={{ marginTop: spacing.md }}>
             Report generated {formatDateTime(report.generated_from_timestamp)} · model {report.model_version}.

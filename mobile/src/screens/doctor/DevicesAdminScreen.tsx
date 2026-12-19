@@ -145,9 +145,9 @@ export function DevicesAdminScreen(_props: Props) {
             <KeyValue label="Last seen" value={relativeTime(device.last_seen_at)} />
           </View>
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, marginTop: spacing.md }}>
-            <Button label="Pair" size="sm" variant="secondary" onPress={() => pairMutation.mutate(device.device_id)} loading={pairMutation.isPending && pairMutation.variables === device.device_id} fullWidth={false} style={{ flex: 1 }} />
-            <Button label="Unpair" size="sm" variant="secondary" onPress={() => unpairMutation.mutate(device.device_id)} fullWidth={false} style={{ flex: 1 }} />
-            <Button label="Rotate" size="sm" variant="secondary" onPress={() => rotateMutation.mutate(device.device_id)} fullWidth={false} style={{ flex: 1 }} />
+            <Button label="Pair kit" size="sm" variant="secondary" onPress={() => pairMutation.mutate(device.device_id)} loading={pairMutation.isPending && pairMutation.variables === device.device_id} fullWidth={false} style={{ flex: 1 }} />
+            <Button label="Unpair kit" size="sm" variant="secondary" onPress={() => unpairMutation.mutate(device.device_id)} fullWidth={false} style={{ flex: 1 }} />
+            <Button label="Rotate key" size="sm" variant="secondary" onPress={() => rotateMutation.mutate(device.device_id)} fullWidth={false} style={{ flex: 1 }} />
             <Button label="Revoke" size="sm" variant="danger" onPress={() => revokeMutation.mutate(device.device_id)} fullWidth={false} style={{ flex: 1 }} />
           </View>
         </Card>

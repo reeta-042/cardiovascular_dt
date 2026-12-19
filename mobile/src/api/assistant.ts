@@ -13,6 +13,32 @@ export function sendAssistantMessage(patientId: string, text: string): Promise<A
   });
 }
 
+export interface CheckInResponse {
+  decision: 'ask' | 'urgent' | 'defer' | 'discuss';
+  text: string;
+  question?: { field: string; text: string } | null;
+  next_step?: string;
+  reason?: string;
+  topic?: string;
+}
+
+export function sendCheckIn(
+  patientId: string,
+  body: { topic: 'diet' | 'activity' | 'medication'; answers?: Record<string, unknown>; age?: number; skipped?: string[] },
+): Promise<CheckInResponse> {
+  return request('/patients/' + patientId + '/assistant/check-in', {
+    method: 'POST',
+    body: { topic: body.topic, answers: body.answers || {}, age: body.age, skipped: body.skipped || [] },
+  });
+}
+
+export function sendAgentRequest(patientId: string, text: string): Promise<AssistantMessage> {
+  return request('/patients/' + patientId + '/agent/request', {
+    method: 'POST',
+    body: { text },
+  });
+}
+
 export function runWhatIf(
   patientId: string,
   changes: { parameter: string; mode: 'set' | 'change'; value: number | boolean }[],

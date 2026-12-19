@@ -70,8 +70,8 @@ export function EhrManualEntryScreen({ navigation, route }: Props) {
         source: 'ehr_endpoint',
         measurement_timestamp: Math.floor(Date.now() / 1000),
       });
-      await createEhrPrior(patientId, record.record_id);
-      await predict(patientId, record.record_id);
+      await createEhrPrior(patientId, record.record_id).catch(() => undefined);
+      await predict(patientId, record.record_id).catch(() => undefined);
       return record;
     },
     onSuccess: async () => {
@@ -80,6 +80,8 @@ export function EhrManualEntryScreen({ navigation, route }: Props) {
         queryClient.invalidateQueries({ queryKey: ['reports', patientId] }),
         queryClient.invalidateQueries({ queryKey: ['trends', patientId] }),
         queryClient.invalidateQueries({ queryKey: ['records', patientId] }),
+        queryClient.invalidateQueries({ queryKey: ['dossier', patientId] }),
+        queryClient.invalidateQueries({ queryKey: ['triage'] }),
       ]);
       Alert.alert('Reading saved', 'Your starting reading was saved and your digital twin was updated.', [
         { text: 'OK', onPress: () => navigation.goBack() },

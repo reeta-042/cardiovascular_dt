@@ -5,12 +5,13 @@ import { useNavigation } from '@react-navigation/native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { Ionicons } from '@expo/vector-icons';
 import { ApiError } from '../../api/client';
-import { getAnalysis, getReports } from '../../api/patients';
+import { getAnalysis, getReports, listAppointments } from '../../api/patients';
 import { useAuthStore } from '../../store/authStore';
 import { colors, fonts, radius, spacing } from '../../theme';
 import type { AnalysisResponse, Prognosis, Report } from '../../types/api';
 import {
   AppText,
+  Badge,
   Button,
   Card,
   Divider,
@@ -50,7 +51,7 @@ function guidanceList(value: unknown): string[] {
   return [];
 }
 
-export function PatientHomeScreen(_props: Props) {
+export function PatientHomeScreen({ navigation }: Props) {
   const user = useAuthStore((s) => s.user);
   const patientId = useAuthStore((s) => s.patientId);
   const tabNavigation = useNavigation<any>();
@@ -71,10 +72,23 @@ export function PatientHomeScreen(_props: Props) {
     enabled: !!patientId,
   });
 
+  const appointmentsQuery = useQuery({
+    queryKey: ['appointments', patientId],
+    queryFn: () => listAppointments(patientId as string, 'scheduled'),
+    enabled: !!patientId,
+  });
+
   const refresh = () => {
     void analysisQuery.refetch();
     void reportsQuery.refetch();
+    void appointmentsQuery.refetch();
   };
+
+  const rawAppointments = appointmentsQuery.data;
+  const appointments = Array.isArray(rawAppointments)
+    ? rawAppointments
+    : rawAppointments?.appointments || [];
+  const nextAppointment = appointments[0] || null;
 
   const analysis = analysisQuery.data as AnalysisResponse | undefined;
   const report = analysis?.report || reportsQuery.data?.report || null;
@@ -226,7 +240,7 @@ export function PatientHomeScreen(_props: Props) {
               onPress={() => tabNavigation.navigate('EhrTab', { screen: 'EhrManualEntry' })}
             />
           </View>
-          <View style={{ flexDirection: 'row', gap: spacing.sm, marginBottom: spacing.md }}>
+          <View style={{ flexDirection: 'row', gap: spacing.sm, marginBottom: spacing.xs }}>
             <ActionTile
               icon="watch-outline"
               label="Wearable"
@@ -240,6 +254,35 @@ export function PatientHomeScreen(_props: Props) {
               onPress={() => tabNavigation.navigate('EhrTab', { screen: 'EhrRecords' })}
             />
           </View>
+          <View style={{ flexDirection: 'row', gap: spacing.sm, marginBottom: spacing.md }}>
+            <ActionTile
+              icon="chatbubble-ellipses-outline"
+              label="Care check-in"
+              caption="Ask about diet, activity or meds"
+              onPress={() => navigation.navigate('CheckIn')}
+            />
+          </View>
+
+          {nextAppointment ? (
+            <Card tone="accent">
+              <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                <AppText variant="kicker" color={colors.accentDark}>
+                  Next follow-up
+                </AppText>
+                <Badge label="Scheduled" tone="success" dot />
+              </View>
+              <AppText variant="h3" style={{ marginTop: 6 }}>
+                {nextAppointment.reason || 'Clinic return visit'}
+              </AppText>
+              <AppText variant="small" color={colors.inkSoft} style={{ marginTop: 4 }}>
+                {nextAppointment.scheduled_for
+                  ? formatDateTime(nextAppointment.scheduled_for)
+                  : nextAppointment.follow_up_in_days
+                    ? 'In ' + nextAppointment.follow_up_in_days + ' days'
+                    : 'Scheduled with your clinic'}
+              </AppText>
+            </Card>
+          ) : null}
 
           <SectionHeader kicker="Everyday care" title="Daily guidance" subtitle="Everyday guidance based on clinical guidelines" />
           <GuidanceCard title="Diet & sodium" items={guidanceList(report.patient_summary?.guidance?.diet)} />

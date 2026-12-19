@@ -2,6 +2,7 @@ import { AppState, Platform } from 'react-native';
 import { BleManager, ScanMode, State, type Device, type Subscription } from 'react-native-ble-plx';
 import { Buffer } from 'buffer';
 import { ApiError } from '../api/client';
+import { getUploadReport, type UploadReportResult } from '../api/sensor';
 import { useAuthStore } from '../store/authStore';
 import {
   BINARY_CMD_START,
@@ -227,6 +228,9 @@ class BleController {
         timeout: BLE_CONNECT_TIMEOUT_MS,
         requestMTU: BLE_MTU,
       });
+      if (Platform.OS === 'android') {
+        await device.requestMTU(BLE_MTU).catch(() => undefined);
+      }
       this.device = device;
       await device.discoverAllServicesAndCharacteristics();
       await this.resolveGattCharacteristics(device);
@@ -733,15 +737,44 @@ class BleController {
     await this.uploadQueued(entry);
   }
 
+  private async pollUploadReport(uploadId: string): Promise<UploadReportResult | null> {
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      try {
+        const report = await getUploadReport(uploadId);
+        if (report.status === 'ready') return report;
+      } catch (error) {
+        if (error instanceof ApiError && error.status === 422) {
+          return {
+            upload_id: uploadId,
+            patient_id: '',
+            status: 'ready',
+            pressures: null,
+            hr_bpm: null,
+            notice: error.message || 'Poor signal quality. Please repeat the recording.',
+          };
+        }
+        return null;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 1200));
+    }
+    return null;
+  }
+
   private async uploadQueued(entry: QueuedCapture) {
     try {
-      const result = await uploadQueuedCapture(entry);
+      const result = await uploadQueuedCapture(entry, entry.attempts > 0);
+      const report = result.upload_id ? await this.pollUploadReport(result.upload_id) : null;
       useBleStore.setState({
         lastUpload: {
           status: 'uploaded',
           message: result.duplicate ? 'This capture was already on the server.' : 'Capture uploaded and sent for analysis.',
           uploadId: result.upload_id,
-          quality: typeof result.quality === 'number' ? result.quality : null,
+          quality: typeof report?.quality === 'number' ? report.quality : typeof result.quality === 'number' ? result.quality : null,
+          mode: report?.mode ?? null,
+          historical: report?.historical ?? false,
+          pressures: report?.pressures ?? null,
+          hrBpm: typeof report?.hr_bpm === 'number' ? report.hr_bpm : null,
+          notice: report?.notice ?? null,
         },
       });
     } catch (error) {

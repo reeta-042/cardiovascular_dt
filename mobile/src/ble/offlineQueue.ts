@@ -147,7 +147,7 @@ export async function deleteQueuedCapture(id: string): Promise<void> {
 }
 
 /** Uploads one queued capture and removes it only after the server accepts it. */
-export async function uploadQueuedCapture(entry: QueuedCapture): Promise<SensorUploadResult> {
+export async function uploadQueuedCapture(entry: QueuedCapture, offline = false): Promise<SensorUploadResult> {
   try {
     const result = await uploadPacket(
       { uri: entry.uri, name: entry.filename, type: 'application/octet-stream' },
@@ -155,6 +155,7 @@ export async function uploadQueuedCapture(entry: QueuedCapture): Promise<SensorU
         patientId: entry.patientId,
         deviceId: entry.deviceId,
         idempotencyKey: entry.packetId,
+        offline,
       },
     );
     await removeEntry(entry.id);

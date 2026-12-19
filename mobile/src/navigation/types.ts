@@ -13,6 +13,7 @@ export type OnboardingStackParamList = {
 
 export type PatientHomeStackParamList = {
   PatientHome: undefined;
+  CheckIn: undefined;
 };
 
 export type WearableStackParamList = {

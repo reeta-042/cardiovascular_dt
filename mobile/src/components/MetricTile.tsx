@@ -15,7 +15,7 @@ export function MetricTile({
   value: string;
   unit?: string;
   hint?: string;
-  tone?: 'default' | 'danger' | 'warn' | 'success' | 'primary' | 'violet';
+  tone?: 'default' | 'danger' | 'warn' | 'success' | 'primary' | 'accent';
   validated?: boolean;
 }) {
   const tones: Record<string, string> = {
@@ -24,7 +24,7 @@ export function MetricTile({
     warn: colors.warn,
     success: colors.success,
     primary: colors.primaryDark,
-    violet: colors.accent,
+    accent: colors.accent,
   };
   return (
     <View

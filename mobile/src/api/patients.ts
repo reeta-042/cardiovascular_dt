@@ -155,3 +155,46 @@ export function listPromotedScenarios(
     for_cardiologist: audience.forCardiologist,
   }));
 }
+
+export function getCarePlan(patientId: string): Promise<Record<string, unknown>> {
+  return request('/patients/' + patientId + '/care-plan');
+}
+
+export function getTimeline(patientId: string, limit = 200): Promise<Record<string, unknown>> {
+  return request('/patients/' + patientId + '/timeline' + queryString({ limit }));
+}
+
+export function acknowledgeDossierPdf(
+  patientId: string,
+  digest: string,
+): Promise<{ status: string; sha256: string; timestamp: number }> {
+  return request('/patients/' + patientId + '/cardiologist-dossier/pdf/' + encodeURIComponent(digest) + '/acknowledge', {
+    method: 'POST',
+  });
+}
+
+export interface AppointmentRecord {
+  appointment_id: string;
+  patient_id: string;
+  scheduled_for?: number;
+  follow_up_in_days?: number;
+  status: string;
+  reason?: string;
+  notes?: string;
+  created_at?: number;
+  [key: string]: unknown;
+}
+
+export function listAppointments(
+  patientId: string,
+  status?: 'scheduled' | 'completed' | 'missed' | 'cancelled',
+): Promise<{ appointments: AppointmentRecord[]; count: number } | AppointmentRecord[]> {
+  return request('/patients/' + patientId + '/appointments' + queryString({ status }));
+}
+
+export function createAppointment(
+  patientId: string,
+  body: { follow_up_in_days?: number; auto_queue_reminder?: boolean; reason?: string; notes?: string },
+): Promise<AppointmentRecord> {
+  return request('/patients/' + patientId + '/appointments', { method: 'POST', body });
+}

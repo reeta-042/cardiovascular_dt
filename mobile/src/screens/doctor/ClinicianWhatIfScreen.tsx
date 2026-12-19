@@ -36,18 +36,20 @@ export function ClinicianWhatIfScreen({ route }: Props) {
       const report = analysis.data?.report;
       if (!report) throw new Error('No baseline report is available for this patient.');
       const changes: { parameter: string; mode: 'set'; value: number }[] = [];
-      if (sbp !== '' && Number(sbp) !== Math.round(Number(report.pressure?.SBP?.value))) {
-        changes.push({ parameter: 'sbp', mode: 'set', value: Number(sbp) });
-      }
-      if (dbp !== '' && Number(dbp) !== Math.round(Number(report.pressure?.DBP?.value))) {
-        changes.push({ parameter: 'dbp', mode: 'set', value: Number(dbp) });
-      }
-      if (hr !== '' && Number(hr) !== Math.round(Number(report.theta?.HR?.value))) {
-        changes.push({ parameter: 'heart_rate', mode: 'set', value: Number(hr) });
-      }
-      if (sv !== '' && Number(sv) !== Math.round(Number(report.theta?.SV?.value))) {
-        changes.push({ parameter: 'stroke_volume_ml', mode: 'set', value: Number(sv) });
-      }
+      const addChange = (parameter: string, raw: string, baselineVal: unknown, label: string) => {
+        if (raw.trim() === '') return;
+        const parsed = Number(raw);
+        if (!Number.isFinite(parsed) || parsed <= 0) {
+          throw new Error(label + ' must be a valid positive number.');
+        }
+        if (parsed !== Math.round(Number(baselineVal))) {
+          changes.push({ parameter, mode: 'set', value: parsed });
+        }
+      };
+      addChange('sbp', sbp, report.pressure?.SBP?.value, 'SBP');
+      addChange('dbp', dbp, report.pressure?.DBP?.value, 'DBP');
+      addChange('heart_rate', hr, report.theta?.HR?.value, 'Heart rate');
+      addChange('stroke_volume_ml', sv, report.theta?.SV?.value, 'Stroke volume');
       if (changes.length === 0) throw new Error('Change at least one parameter before running the scenario.');
       const result = await runWhatIf(patientId, changes);
       const chartResult = await getScenarioChart(patientId, result.chart_id);
@@ -193,7 +195,7 @@ export function ClinicianWhatIfScreen({ route }: Props) {
                   <AppText variant="tiny" color={colors.muted}>
                     {item.name === 'scenario' ? 'Scenario' : 'Baseline'}
                   </AppText>
-                  <WaveformChart x={item.x} y={item.y} color={item.name === 'scenario' ? colors.violet : colors.primary} height={130} />
+                  <WaveformChart x={item.x} y={item.y} color={item.name === 'scenario' ? colors.accent : colors.primary} height={130} />
                 </View>
               ))}
             </Card>

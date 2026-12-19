@@ -35,6 +35,11 @@ export interface UploadReceipt {
   message: string;
   uploadId?: string;
   quality?: number | null;
+  mode?: string | null;
+  historical?: boolean;
+  pressures?: { SBP: number; DBP: number; MAP?: number; PP?: number } | null;
+  hrBpm?: number | null;
+  notice?: string | null;
 }
 
 interface BleState {

@@ -34,10 +34,6 @@ export const colors = {
   success: '#0B6B4F',
   successSoft: '#E3F1EA',
 
-  // Legacy alias: scenarios used to be violet. They are clinical teal now.
-  violet: '#0B6B60',
-  violetSoft: '#E3F1EE',
-
   panel: '#15161B',
   panelRaised: '#1E1F26',
   panelLine: 'rgba(244, 239, 230, 0.12)',

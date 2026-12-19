@@ -32,6 +32,7 @@ import { InitialConsentScreen } from '../screens/onboarding/InitialConsentScreen
 
 // Patient
 import { PatientHomeScreen } from '../screens/patient/PatientHomeScreen';
+import { CheckInScreen } from '../screens/patient/CheckInScreen';
 import { WearableDashboardScreen } from '../screens/patient/WearableDashboardScreen';
 import { BleScannerScreen } from '../screens/patient/BleScannerScreen';
 import { UploadHistoryScreen } from '../screens/patient/UploadHistoryScreen';
@@ -121,6 +122,7 @@ function HomeNavigator() {
   return (
     <HomeStack.Navigator screenOptions={{ ...headerOptions, headerRight: () => <ProfileHeaderButton /> }}>
       <HomeStack.Screen name="PatientHome" component={PatientHomeScreen} options={{ headerShown: false }} />
+      <HomeStack.Screen name="CheckIn" component={CheckInScreen} options={{ title: 'Care check-in' }} />
     </HomeStack.Navigator>
   );
 }

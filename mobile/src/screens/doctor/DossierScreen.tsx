@@ -1,10 +1,12 @@
-import React from 'react';
-import { View } from 'react-native';
-import { useQuery } from '@tanstack/react-query';
+import React, { useState } from 'react';
+import { Alert, View } from 'react-native';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
-import { getDossier } from '../../api/patients';
+import { API_BASE_URL } from '../../config';
+import { getAccessToken } from '../../api/session';
+import { acknowledgeDossierPdf, createAppointment, getDossier, listAppointments } from '../../api/patients';
 import { colors, fonts, radius, spacing } from '../../theme';
-import { AppText, Badge, Card, Divider, EmptyState, ErrorBlock, KeyValue, LoadingBlock, Screen, SectionHeader } from '../../components/ui';
+import { AppText, Badge, Button, Card, Divider, EmptyState, ErrorBlock, KeyValue, LoadingBlock, Screen, SectionHeader } from '../../components/ui';
 import { BpCategoryBadge } from '../../components/BpCategoryBadge';
 import { MarkdownText } from '../../components/MarkdownText';
 import { formatDateTime, titleCase } from '../../lib/format';
@@ -14,8 +16,64 @@ type Props = NativeStackScreenProps<TriageStackParamList, 'Dossier'>;
 
 export function DossierScreen({ route }: Props) {
   const { patientId } = route.params;
+  const queryClient = useQueryClient();
   const query = useQuery({ queryKey: ['dossier', patientId], queryFn: () => getDossier(patientId) });
+  const appointmentsQuery = useQuery({
+    queryKey: ['appointments', patientId],
+    queryFn: () => listAppointments(patientId),
+  });
+  const [pdfDigest, setPdfDigest] = useState<string | null>(null);
+  const [pdfAckAt, setPdfAckAt] = useState<number | null>(null);
   const dossier: any = query.data;
+
+  const rawAppointments = appointmentsQuery.data;
+  const appointments = Array.isArray(rawAppointments)
+    ? rawAppointments
+    : rawAppointments?.appointments || [];
+
+  const pdfMutation = useMutation({
+    mutationFn: async () => {
+      const token = getAccessToken();
+      const response = await fetch(API_BASE_URL + '/patients/' + encodeURIComponent(patientId) + '/cardiologist-dossier/pdf', {
+        headers: token ? { Authorization: 'Bearer ' + token } : undefined,
+      });
+      if (!response.ok) throw new Error('Could not generate dossier PDF (' + response.status + ').');
+      const digest = response.headers.get('x-content-sha256') || response.headers.get('X-Content-SHA256');
+      if (!digest) throw new Error('PDF generated without a SHA-256 digest header.');
+      setPdfDigest(digest);
+      return digest;
+    },
+    onSuccess: (digest) => {
+      Alert.alert('PDF ready', 'SHA-256: ' + digest.slice(0, 12) + '... You can now acknowledge receipt.');
+    },
+    onError: (err) => Alert.alert('PDF error', err instanceof Error ? err.message : 'Try again.'),
+  });
+
+  const ackMutation = useMutation({
+    mutationFn: async () => {
+      const digest = pdfDigest || (await pdfMutation.mutateAsync());
+      return acknowledgeDossierPdf(patientId, digest);
+    },
+    onSuccess: (res) => {
+      setPdfAckAt(res.timestamp);
+      Alert.alert('Receipt acknowledged', 'Recorded SHA-256 receipt for this dossier PDF.');
+    },
+    onError: (err) => Alert.alert('Could not acknowledge', err instanceof Error ? err.message : 'Try again.'),
+  });
+
+  const bookMutation = useMutation({
+    mutationFn: () =>
+      createAppointment(patientId, {
+        follow_up_in_days: 7,
+        auto_queue_reminder: false,
+        reason: '7-day blood pressure follow-up',
+      }),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ['appointments', patientId] });
+      Alert.alert('Follow-up booked', 'A 7-day return visit was saved.');
+    },
+    onError: (err) => Alert.alert('Booking failed', err instanceof Error ? err.message : 'Try again.'),
+  });
 
   const notFound = query.error instanceof Error && (query.error as any).status === 404;
 
@@ -178,6 +236,60 @@ export function DossierScreen({ route }: Props) {
             <AppText variant="tiny" color={colors.muted} style={{ marginTop: 6 }}>
               Source: {String(dossier.specialist_consult_narrative?.source || 'deterministic_rules').includes('deterministic') ? 'Guideline rules' : titleCase(String(dossier.specialist_consult_narrative?.source))}
             </AppText>
+          </Card>
+
+          <SectionHeader kicker="Handover" title="PDF & follow-up" subtitle="Export receipt and 7-day return visit" />
+          <Card>
+            <View style={{ flexDirection: 'row', gap: spacing.sm }}>
+              <Button
+                label={pdfDigest ? 'PDF ready' : 'Render PDF'}
+                variant="secondary"
+                size="sm"
+                fullWidth={false}
+                style={{ flex: 1 }}
+                loading={pdfMutation.isPending}
+                onPress={() => pdfMutation.mutate()}
+              />
+              <Button
+                label={pdfAckAt ? 'Acknowledged' : 'Acknowledge PDF'}
+                variant="primary"
+                size="sm"
+                fullWidth={false}
+                style={{ flex: 1 }}
+                loading={ackMutation.isPending}
+                onPress={() => ackMutation.mutate()}
+              />
+            </View>
+            {pdfDigest ? (
+              <AppText variant="micro" color={colors.muted} style={{ marginTop: spacing.sm }}>
+                SHA-256: {pdfDigest.slice(0, 16)}...{pdfAckAt ? ' · Receipt recorded ' + formatDateTime(pdfAckAt) : ''}
+              </AppText>
+            ) : null}
+
+            <Divider />
+
+            <Button
+              label="Book 7-day follow-up"
+              variant="secondary"
+              size="sm"
+              loading={bookMutation.isPending}
+              onPress={() => bookMutation.mutate()}
+            />
+            {appointments.length > 0 ? (
+              <View style={{ marginTop: spacing.md, gap: 6 }}>
+                {appointments.slice(0, 3).map((appt) => (
+                  <KeyValue
+                    key={appt.appointment_id}
+                    label={appt.reason || 'Follow-up'}
+                    value={titleCase(appt.status) + (appt.scheduled_for ? ' · ' + formatDateTime(appt.scheduled_for) : '')}
+                  />
+                ))}
+              </View>
+            ) : (
+              <AppText variant="micro" color={colors.muted} style={{ marginTop: spacing.sm }}>
+                No follow-up visits booked yet.
+              </AppText>
+            )}
           </Card>
         </>
       ) : null}

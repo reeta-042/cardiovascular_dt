@@ -26,6 +26,24 @@ export interface PacketUploadMeta {
   deviceId: string;
   idempotencyKey: string;
   sequence?: number;
+  offline?: boolean;
+}
+
+export interface UploadReportResult {
+  upload_id: string;
+  patient_id: string;
+  packet_sha256?: string;
+  capture_start_us?: number;
+  status: 'waiting' | 'ready';
+  observation_id?: string;
+  mode?: 'sensor_only' | 'cardiosynx_prior_aware' | string;
+  historical?: boolean;
+  quality?: number | null;
+  clinically_validated?: boolean;
+  pressures?: { SBP: number; DBP: number; MAP?: number; PP?: number } | null;
+  hr_bpm?: number | null;
+  review_required?: boolean;
+  notice?: string;
 }
 
 export interface BatchSyncResult {
@@ -55,7 +73,11 @@ export function uploadPacket(file: PacketFile, meta: PacketUploadMeta): Promise<
   form.append('device_id', meta.deviceId);
   form.append('idempotency_key', meta.idempotencyKey);
   if (meta.sequence !== undefined) form.append('sequence', String(meta.sequence));
-  return request('/sensor/uploads', { method: 'POST', formData: form, timeoutMs: 60000 });
+  const headers: Record<string, string> = {
+    'Idempotency-Key': meta.idempotencyKey,
+  };
+  if (meta.offline) headers['X-Offline-Capture'] = '1';
+  return request('/sensor/uploads', { method: 'POST', formData: form, headers, timeoutMs: 60000 });
 }
 
 /** Sends several queued captures together; the server reports each result. */
@@ -67,4 +89,8 @@ export function syncPacketFiles(files: PacketFile[]): Promise<BatchSyncResult> {
 
 export function getUploadResult(uploadId: string): Promise<Record<string, unknown>> {
   return request('/sensor/uploads/' + uploadId + '/result');
+}
+
+export function getUploadReport(uploadId: string): Promise<UploadReportResult> {
+  return request('/sensor/uploads/' + uploadId + '/report');
 }

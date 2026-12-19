@@ -129,7 +129,7 @@ export function LinkCodesScreen(_props: Props) {
           <KeyValue label="Uses" value={String(code.use_count) + ' / ' + String(code.max_uses ?? 'unlimited')} />
           <KeyValue label="Expires" value={formatDateTime(code.expires_at)} />
           <View style={{ flexDirection: 'row', gap: spacing.sm, marginTop: spacing.sm }}>
-            <Button label="Share" size="sm" variant="secondary" onPress={() => shareCode(code.code, code.qr_payload)} fullWidth={false} style={{ flex: 1 }} />
+            <Button label="Share code" size="sm" variant="secondary" onPress={() => shareCode(code.code, code.qr_payload)} fullWidth={false} style={{ flex: 1 }} />
             {!code.revoked_at ? (
               <Button
                 label="Revoke"

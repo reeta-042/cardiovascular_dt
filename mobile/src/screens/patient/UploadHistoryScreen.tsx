@@ -94,7 +94,7 @@ export function UploadHistoryScreen(_props: Props) {
                 </AppText>
               ) : null}
               <View style={{ flexDirection: 'row', gap: 8, marginTop: 8 }}>
-                <Button label="Delete" size="sm" variant="secondary" fullWidth={false} onPress={() => remove(entry.id)} />
+                <Button label="Delete capture" size="sm" variant="secondary" fullWidth={false} onPress={() => remove(entry.id)} />
               </View>
             </Card>
           ))}
