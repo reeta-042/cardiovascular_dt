@@ -14,7 +14,13 @@ from app.db import session_scope
 from app.errors import StageError
 from app.persistence_models import AuditEntryRow
 from app.security.principal import Principal, get_principal
-from app.security.rbac import has_active_consent, CLINICIAN, HOSPITAL_ADMIN, require_hospital_access, require_patient_access
+from app.security.rbac import (
+    CLINICIAN,
+    HOSPITAL_ADMIN,
+    has_active_consent,
+    require_hospital_access,
+    require_patient_access,
+)
 from app.services import dossier, tenants, uploads
 from app.tenant_models import (
     AccessGrantCreate,
@@ -132,6 +138,7 @@ def cardiologist_dossier(patient_id: str,
 @router.get("/{patient_id}/cardiologist-dossier/pdf")
 def cardiologist_dossier_pdf(patient_id: str,
                              ai: bool = Query(default=False, deprecated=True),
+                             download: bool = Query(default=False, description="Request a file attachment instead of inline preview."),
                              principal: Principal = Depends(get_principal)):
     from app.services.dossier_pdf import render_cardiologist_dossier_pdf
 
@@ -150,11 +157,12 @@ def cardiologist_dossier_pdf(patient_id: str,
                      "state_timestamp": data["hemodynamics"]["last_updated"]}))
 
     safe_id = re.sub(r"[^A-Za-z0-9_.-]+", "_", patient_id)[:64] or "patient"
+    disposition = "attachment" if download else "inline"
     return Response(
         content=pdf_bytes,
         media_type="application/pdf",
         headers={
-            "Content-Disposition": f'inline; filename="cardiosynx_consult_{safe_id}.pdf"',
+            "Content-Disposition": f'{disposition}; filename="cardiosynx_consult_{safe_id}.pdf"',
             "Cache-Control": "private, no-store",
             "X-Content-SHA256": digest,
         },

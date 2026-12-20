@@ -3,7 +3,6 @@
 from datetime import datetime, timedelta, timezone
 from statistics import mean
 
-
 LAGOS = timezone(timedelta(hours=1))
 RED_FLAGS = (
     "For chest pain, trouble breathing, new weakness, speech or vision changes "
@@ -89,10 +88,19 @@ def care_plan(records, observations, now):
     clinic, home, estimates = [], [], {}
     answers, goals = {}, []
     age = symptom_date = activity_screen_date = None
+    latest_bp = None
     tagged_readings = []
     for r in records:
         ts, values = r["measurement_timestamp"], r.get("static") or {}
         context = r.get("care_context") or {}
+        # A validated record can have vitals without a known measurement setting.
+        # Keep it visible without treating it as a clinic or home cuff reading.
+        if (r.get("status") == "validated" and
+                all(isinstance(values.get(k), (float, int)) for k in ("sbp", "dbp"))):
+            latest_bp = {
+                "measurement_timestamp": ts, "sbp": values["sbp"], "dbp": values["dbp"],
+                "heart_rate": values.get("heart_rate"), "bp_source": context.get("bp_source"),
+            }
         if isinstance(values.get("age"), (int, float)):
             age = values["age"]
         if "activity_restricted" in context:
@@ -165,7 +173,8 @@ def care_plan(records, observations, now):
     return {
         "purpose": "Education and clinician review only. Changes describe recorded days. "
                    "They cannot diagnose disease or predict an emergency.",
-        "review": review, "next_action": action, "red_flags": [RED_FLAGS],
+        "review": review, "next_action": action, "latest_recorded_bp": latest_bp,
+        "safety_advice": RED_FLAGS, "red_flags": [action] if symptoms or severe else [],
         "recorded_restrictions": restrictions,
         "symptom_screen_date": symptom_date, "symptom_screen_current": symptoms is not None,
         "guidance": guidance, "goal_history": goals,

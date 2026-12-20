@@ -178,6 +178,7 @@ class SensorUploadResponse(BaseModel):
     upload_id: str
     patient_id: str
     device_id: Optional[str] = None
+    device_pairing: Optional[Literal["paired", "unpaired_test", "unregistered_dev"]] = None
     status: str
     duplicate: bool = False
     packet_id: str

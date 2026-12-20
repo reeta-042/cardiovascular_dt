@@ -15,14 +15,19 @@ from typing import Any, Dict, List, Optional, Tuple
 import numpy as np
 from sqlalchemy import select
 
+from agents.dialogue import URGENT
 from app.db import session_scope
 from app.errors import StageError
 from app.persistence_models import AssistantScenarioRow, AuditEntryRow, PatientRow
 from app.security.principal import Principal
-from app.security.rbac import has_active_consent, CLINICIAN, HOSPITAL_ADMIN, require_hospital_access, require_patient_access
+from app.security.rbac import (
+    CLINICIAN,
+    HOSPITAL_ADMIN,
+    has_active_consent,
+    require_hospital_access,
+    require_patient_access,
+)
 from app.services.care import care_for, with_care
-from agents.dialogue import URGENT
-from twin.care import CHECK, RED_FLAGS
 from app.services.identity import ensure_identity_schema
 from app.store import store
 from deployment.config import settings
@@ -36,6 +41,7 @@ from physiology.numerical_windkessel import (
     validate_theta,
 )
 from twin.analysis_layer import build_report
+from twin.care import CHECK, RED_FLAGS
 from twin.state_schema import State
 
 SUPPORTED_PARAMETERS = {
@@ -82,15 +88,13 @@ def _state(patient_id: str) -> State:
     return State.from_dict(raw)
 
 
-def _baseline(state: State) -> Dict[str, Any]:
+def _baseline_values(state: State) -> Dict[str, Any]:
     theta = state.theta_mean
     pressures = pressure_dict(*[float(x) for x in theta])
-    report = build_report(state)
     return {
         "theta_names": ["R", "C", "HR", "SV"],
         "theta_mean": [float(x) for x in theta],
         "pressures": pressures,
-        "report": report,
     }
 
 
@@ -195,7 +199,7 @@ def _compute_scenario(patient_id: str, changes: List[Dict[str, Any]], *,
         captured = parent["result"]["baseline_timestamp"]
     else:
         state = _state(patient_id)
-        baseline = _baseline(state)
+        baseline = {**_baseline_values(state), "report": build_report(state)}
         captured = state.last_updated
     theta = np.array(baseline["theta_mean"], dtype=np.float64, copy=True)
     pressures = baseline["pressures"]
@@ -707,12 +711,11 @@ def list_promoted_scenarios(principal: Principal, patient_id: str, *,
 
 
 def _trace(theta) -> Dict[str, Any]:
-    _, pressure, _, _ = simulate_to_trace(*[float(x) for x in theta])
+    times, pressure, _, _ = simulate_to_trace(*[float(x) for x in theta])
     pressure = np.asarray(pressure, dtype=np.float64)
     step = max(1, int(len(pressure) // 400))
     values = pressure[::step]
-    times = np.arange(len(values), dtype=np.float64) * (step * 0.004)
-    return {"x": [round(float(t), 3) for t in times],
+    return {"x": [round(float(t), 3) for t in times[::step]],
             "y": [round(float(p), 3) for p in values]}
 
 
@@ -721,19 +724,26 @@ def chart(principal: Principal, patient_id: str,
     require_patient_access(principal, patient_id, scope="read")
     if chart_id == "baseline":
         state = _state(patient_id)
-        baseline_theta = state.theta_mean
+        baseline = _baseline_values(state)
+        timestamp = state.last_updated
+        mode = None
         scenario_theta = None
         hypothetical = False
         term = "baseline_waveform"
     else:
-        scenario = get_scenario(principal, patient_id, chart_id)
-        baseline_theta = scenario["result"]["baseline"]["theta_mean"]
-        scenario_theta = scenario["result"]["scenario"]["theta_mean"]
+        result = get_scenario(principal, patient_id, chart_id)["result"]
+        baseline = result["baseline"]
+        timestamp = result.get("baseline_timestamp")
+        mode = result.get("simulation_mode")
+        scenario_theta = result["scenario"]["theta_mean"]
         hypothetical = True
         term = "baseline_vs_scenario"
-    series = [{"name": "baseline", **_trace(baseline_theta)}]
+    series = [{"name": "baseline", **_trace(baseline["theta_mean"])}]
     if scenario_theta is not None:
         series.append({"name": "scenario", **_trace(scenario_theta)})
+    # Independent autoscaling hides changes in pressure amplitude and beat period.
+    domains = {axis: [min(min(s[axis]) for s in series), max(max(s[axis]) for s in series)]
+               for axis in ("x", "y")}
     return {
         "chart_id": chart_id,
         "patient_id": patient_id,
@@ -743,6 +753,10 @@ def chart(principal: Principal, patient_id: str,
         "series": series,
         "units": {"x": "s", "y": "mmHg"},
         "metadata": {"source": "numerical_windkessel",
+                     "baseline": {k: baseline[k] for k in ("pressures", "theta_names", "theta_mean")},
+                     "baseline_timestamp": timestamp,
+                     "shared_domain": domains,
+                     "simulation_mode": mode,
                      "downsampled": True},
     }
 

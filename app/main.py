@@ -45,6 +45,8 @@ from app.services import assistant, uploads
 from app.services.care import care_for, with_care
 from app.services.observations import (
     auto_fuse_observation,
+)
+from app.services.observations import (
     refresh_analysis as _refresh_analysis,
 )
 from app.store import store
@@ -315,6 +317,7 @@ def _fusion(patient_id: str, req: FusionRequest,
                 state = State.from_dict(twin_state)
                 source_record = record or {}
                 bundle = _refresh_analysis(patient_id, state, source_record)
+                bundle["report"] = with_care(bundle["report"], care_for(patient_id))
                 pressures = {
                     key: value["value"]
                     for key, value in bundle["report"]["pressure"].items()

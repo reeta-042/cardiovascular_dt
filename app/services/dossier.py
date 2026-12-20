@@ -8,18 +8,26 @@ import time
 from typing import Any, Dict, List, Optional
 
 import numpy as np
+from sqlalchemy import select
 
 from app.db import session_scope
 from app.errors import StageError
-from app.persistence_models import HospitalRow, PatientRow, UserRow
+from app.persistence_models import AppointmentRow, HospitalRow, PatientRow, UserRow
 from app.security.principal import Principal
-from app.security.rbac import has_active_consent, require_patient_access, require_hospital_access, HOSPITAL_ADMIN, CLINICIAN
+from app.security.rbac import (
+    CLINICIAN,
+    HOSPITAL_ADMIN,
+    has_active_consent,
+    require_hospital_access,
+    require_patient_access,
+)
 from app.services import assistant
-from app.store import store
 from app.services.care import care_for
+from app.store import store
 from ehr.clinical_scores import egfr_ckd_epi_2021
 from physiology.numerical_windkessel import pressure_dict
 from twin.analysis_layer import REPORT_DISCLAIMER
+
 
 def _now() -> float:
     return time.time()
@@ -468,6 +476,17 @@ def build_cardiologist_dossier(principal: Principal,
                 hospital_name = hosp.name
 
         hospital_id = patient_row.hospital_id
+        generated_at = _now()
+        # The intake follow-up date is a plan. Only the appointment ledger
+        # confirms a booking, and a cancelled visit must disappear on re-render.
+        next_visit = session.scalar(
+            select(AppointmentRow.scheduled_at).where(
+                AppointmentRow.patient_id == patient_id,
+                AppointmentRow.hospital_id == hospital_id,
+                AppointmentRow.status == "scheduled",
+                AppointmentRow.scheduled_at >= generated_at,
+            ).order_by(AppointmentRow.scheduled_at).limit(1)
+        )
         assigned_doctor_id = patient_row.assigned_doctor_id
         patient_meta = {
             "patient_id": patient_id,
@@ -563,7 +582,8 @@ def build_cardiologist_dossier(principal: Principal,
             "doctor_id": assigned_doctor_id,
             "doctor_name": assigned_doctor_name,
         },
-        "generated_at": _now(),
+        "generated_at": generated_at,
+        "next_appointment_at": next_visit,
         "dossier_version": "cardiologist-tier3-v2",
         "hemodynamics": hemodynamics,
         "vascular_compliance": compliance_assessment,

@@ -121,7 +121,6 @@ class LinkCodesAndTriageTests(unittest.TestCase):
     def test_doctor_assignment_and_reassignment(self):
         admin, admin_headers = self._register("assignadmin")
         hospital_id = admin["user"]["memberships"][0]["hospital_id"]
-        admin_id = admin["user"]["id"]
 
         # Invite a clinician
         clinician, clinician_headers = self._register("docmember")
@@ -248,6 +247,13 @@ class LinkCodesAndTriageTests(unittest.TestCase):
         self.assertEqual(crisis_list[0]["patient_id"], p1)
         self.assertEqual(crisis_list[0]["risk_category"], "Crisis")
         self.assertTrue(crisis_list[0]["has_emergency_alert"])
+        for name, pid in (("Hypertensive Crisis", p1), ("Hypertension Stage 1", p2),
+                          ("stage_1", p2), ("Normal", p3), ("Unknown", p4)):
+            with self.subTest(filter=name):
+                filtered = self.client.get(f"/hospitals/{hospital_id}/triage",
+                                           params={"risk_category": name}, headers=admin_headers)
+                self.assertEqual([item["patient_id"] for item in filtered.json()["patients"]],
+                                 [pid])
         self.client.post("/ehr/records", headers=admin_headers, json={
             "patient_id": p4, "care_context": {"symptoms": ["chest_pain"]}})
         updated = self.client.get(f"/hospitals/{hospital_id}/triage?alert_only=true",

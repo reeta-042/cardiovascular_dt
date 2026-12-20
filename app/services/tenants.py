@@ -33,6 +33,7 @@ from app.services.identity import (
     ensure_identity_schema,
     normalize_email,
 )
+from deployment.config import settings
 
 SENSITIVE_KEYS = frozenset({
     "ecg", "ppg", "samples", "waveform", "waveform_preview", "raw_waveform",
@@ -89,6 +90,7 @@ def _patient_dict(row: PatientRow) -> Dict[str, Any]:
     return {
         "patient_id": row.patient_id,
         "hospital_id": row.hospital_id,
+        "device_pairing_required": settings.device_pairing_required(row.hospital_id),
         "assigned_doctor_id": getattr(row, "assigned_doctor_id", None),
         "external_id": row.external_id,
         "full_name": row.full_name,
@@ -555,9 +557,9 @@ def patient_observations(principal: Principal, patient_id: str, *,
 
 def patient_reports(principal: Principal, patient_id: str) -> Dict[str, Any]:
     from app.security.rbac import require_patient_access
-    from app.store import store
     from app.services import assistant
     from app.services.care import care_for, with_care
+    from app.store import store
     require_patient_access(principal, patient_id, scope="read")
     promoted = assistant.list_promoted_scenarios(principal, patient_id, for_patient=True)
     plan = care_for(patient_id)
@@ -958,6 +960,15 @@ def assign_patient_doctor(principal: Principal, patient_id: str,
     return out
 
 
+def _latest_sensor(observations: List[Dict[str, Any]], now: float) -> Optional[Dict[str, Any]]:
+    """A delayed sync must not displace the current reading on the board."""
+    return max(
+        (obs for obs in observations
+         if not obs.get("historical") and obs.get("processing_status") == "processed"
+         and 0 < (obs.get("capture_start_us") or 0) <= now * 1e6),
+        key=lambda obs: obs["capture_start_us"], default=None)
+
+
 def hospital_triage(principal: Principal, hospital_id: str, *,
                     doctor_id: Optional[str] = None,
                     assigned_to_me: bool = False,
@@ -966,12 +977,13 @@ def hospital_triage(principal: Principal, hospital_id: str, *,
                     limit: int = 50, offset: int = 0) -> Dict[str, Any]:
     require_hospital_access(principal, hospital_id, allowed_roles=STAFF_ROLES)
     ensure_identity_schema()
+    from app.store import store
     from ehr.clinical_scores import bp_category, mean_arterial_pressure
     from twin.care import care_plan, day
-    from app.store import store
 
     now = _now()
     target_doctor_id = principal.user_id if assigned_to_me and principal.is_user else doctor_id
+    requested_category = (risk_category or "").strip().casefold()
 
     with session_scope() as session:
         query = select(PatientRow).where(
@@ -1013,8 +1025,12 @@ def hospital_triage(principal: Principal, hospital_id: str, *,
                         and isinstance(r.get("measurement_timestamp"), (int, float))
                         and 0 < r["measurement_timestamp"] <= now),
                        key=lambda r: r["measurement_timestamp"], default=None)
-            report = p.last_report or store.get_report(p.patient_id) or {}
+            observations = p.observations or []
+            if not observations and not settings.database_url:
+                observations = store.list_observations(p.patient_id)
+            sensor = _latest_sensor(observations, now)
             category = "Unknown"
+            clinic_reading = None
             source = None
             sbp = dbp = hr = map_val = obs_time = None
             if cuff:
@@ -1024,13 +1040,28 @@ def hospital_triage(principal: Principal, hospital_id: str, *,
                 source = "clinic_cuff"
                 category = bp_category(sbp, dbp)
                 map_val = mean_arterial_pressure(sbp, dbp)
-            elif report.get("pressure"):
-                pressure = report["pressure"]
-                sbp, dbp = (pressure.get(k, {}).get("value") for k in ("SBP", "DBP"))
-                map_val = pressure.get("MAP", {}).get("value")
-                hr = (report.get("theta") or {}).get("HR", {}).get("value")
-                obs_time = report.get("generated_from_timestamp")
+                clinic_reading = {"measurement_timestamp": obs_time, "sbp": sbp,
+                                  "dbp": dbp, "heart_rate": hr}
+
+            # Display a newer capture as an estimate. Category and clinical
+            # alerts continue to use the measured cuff values above.
+            if (sensor and sensor.get("plausible") and sensor.get("pressures")
+                    and sensor["capture_start_us"] / 1e6 > (obs_time or 0)):
+                pressure = sensor["pressures"]
+                sbp, dbp, map_val = pressure["SBP"], pressure["DBP"], pressure.get("MAP")
+                hr = sensor.get("hr_bpm")
+                obs_time = sensor["capture_start_us"] / 1e6
                 source = "research_estimate"
+            elif not cuff and not sensor:
+                # Older charts may have a report without a stored capture.
+                report = p.last_report or store.get_report(p.patient_id) or {}
+                if report.get("pressure"):
+                    pressure = report["pressure"]
+                    sbp, dbp = (pressure.get(k, {}).get("value") for k in ("SBP", "DBP"))
+                    map_val = pressure.get("MAP", {}).get("value")
+                    hr = (report.get("theta") or {}).get("HR", {}).get("value")
+                    obs_time = report.get("generated_from_timestamp")
+                    source = "research_estimate"
 
             cat_lower = category.lower()
             if "crisis" in cat_lower:
@@ -1060,9 +1091,10 @@ def hospital_triage(principal: Principal, hospital_id: str, *,
                 alerts.append(plan["next_action"])
             if source == "research_estimate":
                 alerts.append("Unconfirmed estimate. Check with a validated cuff.")
-            if source == "clinic_cuff" and day(obs_time) == day(now) and hr is not None:
-                if hr > 120 or hr < 45:
-                    alerts.append(f"Review recorded heart rate ({int(hr)} bpm) with a clinician.")
+            if clinic_reading and day(clinic_reading["measurement_timestamp"]) == day(now):
+                cuff_hr = clinic_reading["heart_rate"]
+                if cuff_hr is not None and (cuff_hr > 120 or cuff_hr < 45):
+                    alerts.append(f"Review recorded heart rate ({int(cuff_hr)} bpm) with a clinician.")
                     has_emergency = True
 
             days_since = None
@@ -1076,9 +1108,9 @@ def hospital_triage(principal: Principal, hospital_id: str, *,
             if has_emergency:
                 counts["emergency_alert"] += 1
 
-            if risk_category:
-                if cat_key != risk_category.strip().lower() and cat_label.lower() != risk_category.strip().lower():
-                    continue
+            if requested_category and requested_category not in (
+                    cat_key, cat_label.casefold(), category.casefold()):
+                continue
             if alert_only and not has_emergency:
                 continue
 
@@ -1090,6 +1122,8 @@ def hospital_triage(principal: Principal, hospital_id: str, *,
                 "assigned_doctor_id": p.assigned_doctor_id,
                 "assigned_doctor_name": doctor_names.get(p.assigned_doctor_id),
                 "risk_category": cat_label,
+                "latest_clinic_cuff": clinic_reading,
+                "latest_recorded_bp": plan["latest_recorded_bp"],
                 "reading_source": source,
                 "review": plan["review"],
                 "next_action": plan["next_action"],

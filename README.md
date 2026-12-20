@@ -201,6 +201,103 @@ uvicorn app.main:app --host 127.0.0.1 --port 8000 --workers 1
 
 Open **`http://127.0.0.1:8000/docs`** for the interactive OpenAPI Swagger UI (or visit the live deployment at **[https://cardiovascular-dt.onrender.com/docs](https://cardiovascular-dt.onrender.com/docs)**).
 
+### Testing wearable capture and clinician triage
+
+For synthetic test clinics, set `CARDIOTWIN_UNPAIRED_TEST_HOSPITALS` to a
+comma-separated list of hospital UUIDs in the **API environment**. Restart
+the API after changing it. Leave it empty for production. Local Compose
+reads this setting from `.env`. Hosted services need their own environment
+setting. Keep authentication enabled.
+
+1. Sign in and open the linked chart with `GET /patients/{patient_id}`.
+   When `device_pairing_required` is explicitly `false`, skip device
+   registration, the paired-device list and pairing prompts on both the
+   scanner and dashboard. Enable recording on Bluetooth connection. If
+   the field is absent or true, keep the standard pairing flow.
+2. Live view uses `/ws/telemetry/{patient_id}` with the patient's user token
+   as publisher and the clinician's as subscriber. This preview does not
+   save a reading. Check for incoming sensor samples before showing that
+   the signal is live. Surface Bluetooth write and notification failures.
+3. Keep the CTB1 patient and device UUIDs. If the test sensor has no UUID,
+   generate a UUID for that test peripheral, persist it locally and use it
+   in the packet and any multipart metadata. Preserve the original bytes
+   and IDs on retry. Use the signed-in session for `POST /sensor/uploads`,
+   `/sensor/observe`, `/sensor/uploads/sync` or `/patients/{patient_id}/edge-sync`.
+   Unpaired test uploads return `device_pairing: "unpaired_test"` on the
+   upload receipt. Device-only `/edge/*` calls still need a paired credential.
+4. Refresh `GET /hospitals/{hospital_id}/triage` when the clinician returns
+   to the board and periodically while it is visible. Check that the saved
+   capture has `status: "processed"`. The board shows the newest eligible
+   reading by capture time, in epoch seconds. A late sync cannot replace
+   the current reading. Label `reading_source: "research_estimate"` clearly.
+   `latest_clinic_cuff` carries the measurement used for `risk_category`,
+   which stays `Unknown` without a validated clinic cuff reading.
+5. For measured BP, submit the actual measurement source in
+   `care_context.bp_source` on JSON `POST /ehr/records` with the measurement
+   timestamp and structured vitals. Use `clinic_cuff` for clinic measurements
+   and `home_cuff` for home readings. Do not label wearable estimates as cuff
+   measurements. For `assigned_to_me=true`, the clinician must be assigned to
+   the chart. The filters accept both `Stage 2` and `Hypertension Stage 2`,
+   and similarly for Stage 1 and Crisis.
+
+The exception applies only to signed-in users with chart write access and
+active patient consent.
+Revoked, inactive, maintenance, cross-clinic and differently assigned
+devices remain blocked. Finish syncing test captures before removing the
+test clinic from the setting.
+
+### Registering a wearable for the paired workflow
+
+Use an authorized clinician or hospital admin account. The hardware team
+supplies an asset label, serial number, model and firmware version. For
+example, register a new kit once with `POST /hospitals/{hospital_id}/devices`.
+
+```json
+{
+  "label": "Demo kit 02",
+  "model": "CT-1",
+  "firmware": "1.0.0",
+  "metadata": {"serial": "DEMO-002"}
+}
+```
+
+The server generates the device UUID. Store the mapping to the physical kit.
+Use the UUID in a device label or QR code and match it against the wearable
+identity in the app. A serial label alone does not bind a Bluetooth connection.
+Keep the one-time device credential private. Only direct device-authenticated
+edge calls use it. The phone upload uses the signed-in user's session.
+
+Select the patient in the clinic app and send the chart's `patient_id` to
+`POST /devices/{device_id}/pair`. Supplying `patient_id` on initial registration
+also pairs in one step. Refresh `GET /patients/{patient_id}/devices` on the
+patient phone. Check for an active, unrevoked match before recording.
+Keep patient information off device labels and out of device metadata.
+
+### Confirming the chart and handover
+
+* Refresh `/patients/{patient_id}/analysis` and `/reports` after an EHR save.
+  Read `care_plan.latest_recorded_bp` independently of the estimate. Triage
+  returns the same field. A missing source cannot establish a clinic cuff
+  category. A later recording can use the new prior. Original capture
+  reports retain the information available at acquisition.
+* Show `report.patient_summary.text` or `report.clinician_summary.text`.
+  Keep `safety_advice` separate from active `red_flags`. These summaries
+  and the specialist narrative are rule-based.
+* Use `GET /patients/{patient_id}/charts/baseline` and its `metadata.baseline`
+  to initialize simulations. Plot both returned series on the same
+  `metadata.shared_domain.x` and `.y` axes. An explicit SBP or DBP is a
+  fitted target. To demonstrate forward simulation, change heart rate only.
+* Preview `GET /patients/{patient_id}/cardiologist-dossier/pdf` or request an
+  attachment with `?download=true`. The mobile client must save and open the
+  authenticated PDF bytes. Acknowledge the exact displayed file using
+  `POST /patients/{patient_id}/cardiologist-dossier/pdf/{digest}/acknowledge`
+  with the digest from `X-Content-SHA256`. The receipt records an acknowledgement.
+  No specialist delivery occurs.
+
+Run `python scripts/clinic_demo.py --demo-pdf demo.pdf` to exercise the
+workflow on an isolated synthetic database and save a clinician handover
+with two example selections. Choose a new filename for each run.
+
 ### Run Automated Tests
 
 ```bash

@@ -177,6 +177,35 @@ def _draw_kv(pdf, x: float, y: float, label: str, value: str, w: float = 90.0) -
     pdf.cell(rem_w, 3.8, _safe(value, max_len=max_chars))
 
 
+def _draw_comparison(pdf, result: Dict[str, Any], x: float, y: float, width: float) -> None:
+    """Show the saved scenario's own baseline, even if the live chart has changed."""
+    before = (result.get("baseline") or {}).get("pressures") or {}
+    after = (result.get("scenario") or {}).get("pressures") or {}
+    keys = ("SBP", "DBP", "MAP", "PP")
+    if any(not isinstance(p.get(key), (float, int)) for key in keys for p in (before, after)):
+        return
+    pdf.set_xy(x, y)
+    pdf.set_font("Helvetica", "B", 7)
+    pdf.set_text_color(27, 73, 101)
+    for title in ("mmHg", "Baseline", "Scenario", "Change"):
+        pdf.cell(width / 4, 4.5, title, align="L" if title == "mmHg" else "R")
+    pdf.set_font("Helvetica", "", 7.2)
+    pdf.set_text_color(35, 45, 58)
+    pdf.set_fill_color(232, 239, 245)
+    for i, key in enumerate(keys):
+        y += 4.5
+        pdf.set_xy(x, y)
+        delta = round(after[key] - before[key], 1)
+        pdf.cell(width / 4, 4.5, key, fill=i % 2 == 0)
+        for value in (f"{before[key]:.1f}", f"{after[key]:.1f}", f"{delta:+.1f}" if delta else "0.0"):
+            pdf.cell(width / 4, 4.5, value, align="R", fill=i % 2 == 0)
+    assumptions = (result.get("scenario", {}).get("report") or {}).get("summary")
+    if assumptions:
+        pdf.set_xy(x, y + 6)
+        pdf.set_font("Helvetica", "I", 6.9)
+        pdf.multi_cell(width, 3.2, _safe(assumptions, 150))
+
+
 def render_cardiologist_dossier_pdf(dossier: Dict[str, Any]) -> bytes:
     """Render a dossier dict as a single-page A4 clinical PDF."""
     try:
@@ -218,7 +247,7 @@ def render_cardiologist_dossier_pdf(dossier: Dict[str, Any]) -> bytes:
     w_cardio = pdf.get_string_width("Cardio")
     pdf.cell(w_cardio, 8.0, "Cardio")
     pdf.set_text_color(27, 73, 101)
-    pdf.cell(45, 8.0, "Synx")
+    pdf.cell(45, 8.0, "SynX")
 
     pdf.set_xy(margin, 16.5)
     pdf.set_font("Helvetica", "I", 7.3)
@@ -235,7 +264,8 @@ def render_cardiologist_dossier_pdf(dossier: Dict[str, Any]) -> bytes:
     pdf.set_text_color(90, 101, 119)
     pdf.cell(78, 3.2, f"Dossier: {_safe(dossier.get('dossier_version', 'tier3-v1'))}", align="R")
     pdf.set_xy(margin + content_w - 78, 16.3)
-    pdf.cell(78, 3.2, f"Narrative: {_safe(narrative_obj.get('source', 'deterministic'))}", align="R")
+    source = _safe(narrative_obj.get("source", "deterministic")).replace("_", " ")
+    pdf.cell(78, 3.2, f"Narrative from {source}", align="R")
 
     pdf.set_draw_color(27, 73, 101)
     pdf.set_line_width(0.65)
@@ -267,7 +297,7 @@ def render_cardiologist_dossier_pdf(dossier: Dict[str, Any]) -> bytes:
     _draw_kv(pdf, right_x, y, "REFERRING FACILITY:", hosp_name, col_w)
     y += 4.1
     _draw_kv(pdf, margin, y, "MRN / ID:", mrn, col_w)
-    _draw_kv(pdf, right_x, y, "SPECIALIST:", doctor.get("doctor_name") or "Pending Assignment", col_w)
+    _draw_kv(pdf, right_x, y, "ASSIGNED DOCTOR:", doctor.get("doctor_name") or "Unassigned", col_w)
     y += 4.1
     _draw_kv(pdf, margin, y, "DOB / AGE / SEX:", f"{dob_txt} | {age_txt} | {sex_txt}", col_w)
     _draw_kv(pdf, right_x, y, "DATE OF STUDY:", _fmt_date(hemo.get("last_updated")), col_w)
@@ -299,6 +329,12 @@ def render_cardiologist_dossier_pdf(dossier: Dict[str, Any]) -> bytes:
     meds_list = demo.get("medications") or []
     meds_txt = ", ".join(meds_list[:6]) if meds_list else "None recorded"
 
+    recorded = plan.get("latest_recorded_bp") or {}
+    if recorded:
+        setting = {"clinic_cuff": "clinic cuff", "home_cuff": "home cuff"}.get(
+            recorded.get("bp_source"), "source unspecified")
+        cuff_txt = (f"{recorded['sbp']:g}/{recorded['dbp']:g} mmHg"
+                    f" ({setting}, {_fmt_date(recorded['measurement_timestamp'])})")
     _draw_kv(pdf, margin, y, "Recorded BP:", f"{cuff_txt}   |   Risk Factors: {', '.join(risk_flags) or 'None reported'}", content_w)
     y += 3.8
     _draw_kv(pdf, margin, y, "Labs & Risk:", f"Renal: {renal_txt}   |   Meds: {meds_txt}", content_w)
@@ -448,14 +484,19 @@ def render_cardiologist_dossier_pdf(dossier: Dict[str, Any]) -> bytes:
             y += 3.9
         goal = (plan.get("discussion") or {}).get("agreed_goal") or "No active goal"
         follow = plan.get("follow_up") or {}
-        _draw_kv(pdf, margin, y, "Follow-up:", (follow.get("date") or "Unscheduled")
-                 + "     |     Goal: " + goal.replace("_", " "), content_w)
+        due = follow.get("date")
+        appointment = dossier.get("next_appointment_at")
+        booking = _fmt_date(appointment) if appointment else "No upcoming booking"
+        if due:
+            booking += f" | Planned review {due}"
+        _draw_kv(pdf, margin, y, "Next appointment:", booking
+                 + " | Goal: " + goal.replace("_", " "), content_w)
         y += 3.9
 
     # 9. Clinician notes and selected, explicitly hypothetical simulations
-    y = max(y + 2.2, 200.0)
+    y = max(y + 2.2, 190.0)
     y = min(y, 212.0)
-    box_h = 46.0
+    box_h = 254.0 - y
     gap = 4.0
     half_w = (content_w - gap) / 2.0
 
@@ -477,8 +518,13 @@ def render_cardiologist_dossier_pdf(dossier: Dict[str, Any]) -> bytes:
         pdf.multi_cell(half_w - 5.0, 3.2, _safe(plan["next_action"], 200))
         ry = pdf.get_y() + 0.9
     if accepted_recs:
+        pdf.set_xy(margin + 2.5, ry)
+        pdf.set_font("Helvetica", "B", 6.9)
+        pdf.cell(half_w - 5.0, 3.0, f"Accepted by clinician ({len(accepted_recs)} on file)")
+        ry += 3.5
+        pdf.set_font("Helvetica", "", 6.9)
         for rec in accepted_recs[:3]:
-            if ry > y + box_h - 4.5:
+            if ry > y + box_h - 11:
                 break
             pdf.set_xy(margin + 2.5, ry)
             pdf.multi_cell(half_w - 5.0, 3.2, f"[x] {_safe(rec, 125)}")
@@ -491,15 +537,15 @@ def render_cardiologist_dossier_pdf(dossier: Dict[str, Any]) -> bytes:
         pdf.set_xy(margin + 2.5, ry)
         pdf.set_font("Helvetica", "I", 6.6)
         pdf.set_text_color(100, 116, 139)
-        pdf.cell(half_w - 5.0, 3.0, "None explicitly accepted; pending review items:")
+        pdf.cell(half_w - 5.0, 3.0, "No recommendations accepted. Pending review")
         ry += 3.5
         pdf.set_font("Helvetica", "", 6.9)
         pdf.set_text_color(45, 55, 72)
         for item in fallback_items:
-            if ry > y + box_h - 4.5:
+            if ry > y + box_h - 11:
                 break
             pdf.set_xy(margin + 2.5, ry)
-            pdf.multi_cell(half_w - 5.0, 3.1, f"[ ] {_safe(item, 120)}")
+            pdf.multi_cell(half_w - 5.0, 3.1, f"[ ] {_safe(item, 180)}")
             ry = pdf.get_y() + 0.8
 
     # Right box: Accepted what-if simulations
@@ -514,7 +560,7 @@ def render_cardiologist_dossier_pdf(dossier: Dict[str, Any]) -> bytes:
     sy = y + 6.4
     if promoted:
         for sc in promoted[:4]:
-            if sy > y + box_h - 6.0:
+            if sy > y + box_h - 12:
                 break
             res = sc.get("result") or {}
             b_p = (res.get("baseline") or {}).get("pressures") or {}
@@ -522,8 +568,17 @@ def render_cardiologist_dossier_pdf(dossier: Dict[str, Any]) -> bytes:
             mode = {"forward": "Forward", "inverse_target": "Fitted BP"}.get(
                 res.get("simulation_mode"), "Legacy")
             day = _fmt_date(res.get("baseline_timestamp"))[:10]
+            compare = len(promoted) == 1 and box_h >= 55 and res.get("simulation_mode") in ("forward", "inverse_target")
             header_line = f"{mode}  {day}   "
-            if b_p.get("SBP") is not None and s_p.get("SBP") is not None:
+            if compare:
+                targets = res.get("requested_targets") or {}
+                inputs = {"sbp": ("SBP", "mmHg"), "dbp": ("DBP", "mmHg"),
+                          "heart_rate": ("HR", "bpm"), "stroke_volume_ml": ("SV", "mL"),
+                          "resistance": ("R", "mmHg*s/mL"), "compliance": ("C", "mL/mmHg")}
+                header_line += "  ".join(f"{inputs[k][0]} {v:.4g} {inputs[k][1]}"
+                                         for k, v in targets.items()
+                                         if k in inputs and isinstance(v, (float, int)))
+            elif b_p.get("SBP") is not None and s_p.get("SBP") is not None:
                 header_line += (
                     f"{_fmt_num(b_p.get('SBP'), 0)}/{_fmt_num(b_p.get('DBP'), 0)} -> "
                     f"{_fmt_num(s_p.get('SBP'), 0)}/{_fmt_num(s_p.get('DBP'), 0)} mmHg"
@@ -539,6 +594,8 @@ def render_cardiologist_dossier_pdf(dossier: Dict[str, Any]) -> bytes:
             pdf.set_text_color(55, 65, 81)
             pdf.multi_cell(half_w - 5.0, 2.9, f"Note: {_safe(note, 115)}")
             sy = pdf.get_y() + 1.2
+            if compare and sy + 34 < y + box_h:
+                _draw_comparison(pdf, res, rx + 2.5, sy, half_w - 5.0)
     else:
         pdf.set_xy(rx + 2.5, sy + 1.0)
         pdf.set_font("Helvetica", "I", 7.0)
@@ -564,11 +621,10 @@ def render_cardiologist_dossier_pdf(dossier: Dict[str, Any]) -> bytes:
     pdf.set_text_color(100, 116, 139)
     pdf.cell(72.0, 3.0, "Referring Clinic / Health Worker")
 
-    spec_label = doctor.get("doctor_name") or "Pending Specialist Sign-Off"
     pdf.set_xy(page_w - margin - 72.0, sig_y + 1.2)
     pdf.set_font("Helvetica", "B", 7.4)
     pdf.set_text_color(28, 37, 50)
-    pdf.cell(72.0, 3.4, _safe(spec_label, 40))
+    pdf.cell(72.0, 3.4, "Pending specialist review")
     pdf.set_xy(page_w - margin - 72.0, sig_y + 4.4)
     pdf.set_font("Helvetica", "I", 6.4)
     pdf.set_text_color(100, 116, 139)

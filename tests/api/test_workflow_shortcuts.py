@@ -219,6 +219,8 @@ class WorkflowShortcutTests(unittest.TestCase):
         bundle = self.client.get(f"/patients/{pid}/reports").json()
         self.assertEqual(bundle["care_plan"]["review"], "emergency_symptoms")
         self.assertTrue(bundle["report"]["patient_summary"]["has_emergency_alert"])
+        self.assertEqual(bundle["report"]["patient_summary"]["red_flags"],
+                         [bundle["care_plan"]["next_action"]])
         self.assertEqual(bundle["report"]["pressure"], original["pressure"])
         self.assertEqual(store.get_report(pid), original)
 
@@ -318,6 +320,25 @@ class WorkflowShortcutTests(unittest.TestCase):
         })
         self.assertEqual(rec.status_code, 201, rec.text)
 
+        # The entry is already visible without another sensor reading. The app
+        # may still explicitly predict from the old capture after saving it.
+        entry = rec.json()
+        chart = f"/patients/{pid}"
+        before = self.client.get(chart + "/analysis").json()
+        latest = before["care_plan"]["latest_recorded_bp"]
+        self.assertEqual(latest["measurement_timestamp"], entry["measurement_timestamp"])
+        self.assertIsNone(latest["bp_source"])
+        self.assertEqual(before["care_plan"]["trends"]["clinic_cuff"]["days"], [])
+        self.assertIn("134/86", before["report"]["clinician_summary"]["text"])
+        self.assertIn("134/86", before["report"]["patient_summary"]["text"])
+        self.assertEqual(before["report"]["patient_summary"]["source"], "deterministic_rules")
+        self.assertEqual(self.client.post("/ehr/priors", json={
+            "patient_id": pid, "record_id": entry["record_id"]}).status_code, 200)
+        replay = self.client.post(chart + "/predict", json={"record_id": entry["record_id"]})
+        self.assertEqual(replay.status_code, 200, replay.text)
+        self.assertTrue(replay.json()["fusion"]["provenance"]["historical"])
+        self.assertEqual(self.client.get(chart + "/reports").json()["report"], before["report"])
+
         # Next scan automatically upgrades to cardiosynx_prior_aware
         up2 = self.client.post(
             "/sensor/uploads",
@@ -331,6 +352,19 @@ class WorkflowShortcutTests(unittest.TestCase):
         self.assertEqual(ana2.status_code, 200, ana2.text)
         self.assertEqual(ana2.json()["report"]["model_version"], "cardiosynx.ckpt")
         self.assertTrue(ana2.json()["report"]["clinical"]["available"])
+        self.assertEqual(ana2.json()["care_plan"]["latest_recorded_bp"], latest)
+
+    def test_existing_safety_notice_is_not_an_active_flag(self):
+        from twin.care import RED_FLAGS
+        pid = self._create_patient("legacy-flag")
+        summary = {"status_text": "Estimate", "red_flags": [RED_FLAGS],
+                   "has_emergency_alert": False}
+        store.put_report(pid, {"patient_summary": summary})
+        current = self.client.get(f"/patients/{pid}/analysis").json()["report"]["patient_summary"]
+        self.assertEqual(current["red_flags"], [])
+        self.assertEqual(current["safety_advice"], RED_FLAGS)
+        self.assertIn(RED_FLAGS, current["guidance"]["monitoring"])
+        self.assertEqual(store.get_report(pid)["patient_summary"], summary)
 
     def test_rejected_demographic_only_record_does_not_cache_prior(self):
         """Safety check: age/sex/smoker without cuff BP stays rejected & runs sensor_only."""

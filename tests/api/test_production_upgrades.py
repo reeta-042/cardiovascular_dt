@@ -375,6 +375,7 @@ class ProductionUpgradesTests(unittest.TestCase):
             pdf_res = self.client.get(f"/patients/{pid}/cardiologist-dossier/pdf", headers=headers)
         self.assertEqual(pdf_res.status_code, 200, pdf_res.text)
         self.assertEqual(pdf_res.headers["content-type"], "application/pdf")
+        self.assertTrue(pdf_res.headers["content-disposition"].startswith("inline;"))
         self.assertTrue(pdf_res.content.startswith(b"%PDF-"))
         self.assertIn(b"/Count 1", pdf_res.content)
         self.assertGreater(len(pdf_res.content), 4000)
@@ -383,6 +384,11 @@ class ProductionUpgradesTests(unittest.TestCase):
         self.assertEqual(pdf_res.headers["X-Content-SHA256"], digest)
         self.assertIn("no-store", pdf_res.headers["Cache-Control"])
         route = f"/patients/{pid}/cardiologist-dossier/pdf"
+        download = self.client.get(route + "?download=true", headers=headers)
+        self.assertTrue(download.headers["content-disposition"].startswith("attachment;"))
+        self.assertTrue(download.content.startswith(b"%PDF-"))
+        self.assertIn("no-store", download.headers["cache-control"])
+        self.assertEqual(hashlib.sha256(download.content).hexdigest(), download.headers["X-Content-SHA256"])
         receipt = self.client.post(f"{route}/{digest}/acknowledge", headers=headers)
         self.assertEqual(receipt.status_code, 200, receipt.text)
         self.assertEqual(receipt.json()["status"], "acknowledged")
@@ -470,6 +476,29 @@ class ProductionUpgradesTests(unittest.TestCase):
         self.assertIn(b"/Count 1", pdf_res.content)
 
     # 6. Appointments & dual-channel SMS/Push notifications
+    def test_dossier_follows_scheduled_and_cancelled_visits(self):
+        user, headers = self._register("visit")
+        hid = user["user"]["memberships"][0]["hospital_id"]
+        pid = self._create_patient(hid, headers)["patient_id"]
+        self._seed_twin(pid)
+        route = f"/patients/{pid}/cardiologist-dossier"
+        self.assertIsNone(self.client.get(route, headers=headers).json()["next_appointment_at"])
+        for days in (14, 7):
+            response = self.client.post(f"/patients/{pid}/appointments", headers=headers, json={
+                "follow_up_in_days": days, "auto_queue_reminder": False})
+            self.assertEqual(response.status_code, 201, response.text)
+            appointment = response.json()
+            dossier = self.client.get(route, headers=headers).json()
+            self.assertAlmostEqual(dossier["next_appointment_at"], appointment["scheduled_at"], delta=0.0001)
+            self.assertIsNone(dossier["care_plan"]["follow_up"]["date"])
+            if days == 14:
+                later = appointment["scheduled_at"]
+        cancel = self.client.patch("/appointments/" + appointment["appointment_id"],
+                                   headers=headers, json={"status": "cancelled"})
+        self.assertEqual(cancel.status_code, 200, cancel.text)
+        self.assertAlmostEqual(self.client.get(route, headers=headers).json()["next_appointment_at"],
+                               later, delta=0.0001)
+
     def test_appointments_and_sms_push_notifications(self):
         user, headers = self._register("notif")
         hid = user["user"]["memberships"][0]["hospital_id"]

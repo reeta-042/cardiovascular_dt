@@ -67,6 +67,8 @@ class Settings:
         default_factory=lambda: _int("CARDIOTWIN_MAX_UPLOAD_MB", 20))
     sensor_timeout_s: float = field(
         default_factory=lambda: _float("CARDIOTWIN_SENSOR_TIMEOUT_S", 30.0))
+    unpaired_test_hospitals: tuple = field(
+        default_factory=lambda: _csv("CARDIOTWIN_UNPAIRED_TEST_HOSPITALS"))
     max_store_patients: int = field(
         default_factory=lambda: _int("CARDIOTWIN_MAX_STORE_PATIENTS", 500))
     audit_dir: Optional[Path] = field(
@@ -221,6 +223,10 @@ class Settings:
     @property
     def auth_enabled(self) -> bool:
         return bool(self.api_key)
+
+    def device_pairing_required(self, hospital_id: Optional[str]) -> bool:
+        """Only explicitly listed test clinics can use unpaired app captures."""
+        return not hospital_id or hospital_id not in self.unpaired_test_hospitals
 
     def describe(self) -> dict:
         return {

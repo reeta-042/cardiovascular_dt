@@ -148,7 +148,7 @@ async def patient_edge_sync(patient_id: str, request: Request,
             results.append({
                 "filename": getattr(file, "filename", None),
                 "status": "rejected",
-                "error": exc.to_dict(),
+                **exc.to_dict(),
             })
     sync = devices.record_edge_sync(
         patient_id=patient_id, hospital_id=None, device_id=None,
