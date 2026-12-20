@@ -18,7 +18,7 @@ from app.db import session_scope
 from app.errors import StageError
 from app.persistence_models import DeviceRow, PatientRow
 from app.security.principal import Principal, get_principal
-from app.security.rbac import has_active_consent, require_patient_access
+from app.security.rbac import PATIENT, has_active_consent, require_patient_access
 from app.services import observations, raw_store, uploads
 from deployment.config import settings
 from sensor.binary_packet import decode_packet, packet_sha256
@@ -168,7 +168,7 @@ def _process_packet(data: bytes, meta: Dict[str, Any],
                          "packet patient_id does not match request patient_id",
                          422)
     meta_device = meta.get("device_id")
-    if meta_device and str(meta_device) != str(packet.metadata.device_id):
+    if meta_device and str(meta_device).lower() != str(packet.metadata.device_id):
         raise StageError("sensor", "device_mismatch",
                          "packet device_id does not match request device_id",
                          422)
@@ -180,7 +180,8 @@ def _process_packet(data: bytes, meta: Dict[str, Any],
     retention_policy = patient.retention_policy
 
     sha = packet_sha256(data)
-    if (meta.get("offline") or device_pairing == "unpaired_test") and not has_active_consent(patient):
+    check_consent = principal.account_type == PATIENT or meta.get("offline") or device_pairing == "unpaired_test"
+    if check_consent and not has_active_consent(patient):
         raise StageError("sensor", "consent_required", "Check current patient consent.", 403)
     idem = meta.get("idempotency_key")
     if idem:
