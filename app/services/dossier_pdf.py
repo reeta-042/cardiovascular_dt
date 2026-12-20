@@ -265,7 +265,9 @@ def render_cardiologist_dossier_pdf(dossier: Dict[str, Any]) -> bytes:
     pdf.cell(78, 3.2, f"Dossier: {_safe(dossier.get('dossier_version', 'tier3-v1'))}", align="R")
     pdf.set_xy(margin + content_w - 78, 16.3)
     source = _safe(narrative_obj.get("source", "deterministic")).replace("_", " ")
-    pdf.cell(78, 3.2, f"Narrative from {source}", align="R")
+    credit = (f"Findings wording assisted by {source.title()}"
+              if narrative_obj.get("mode") == "constrained_composition" else f"Narrative from {source}")
+    pdf.cell(78, 3.2, credit, align="R")
 
     pdf.set_draw_color(27, 73, 101)
     pdf.set_line_width(0.65)

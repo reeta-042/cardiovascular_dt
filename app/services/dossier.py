@@ -21,7 +21,7 @@ from app.security.rbac import (
     require_hospital_access,
     require_patient_access,
 )
-from app.services import assistant
+from app.services import assistant, narratives
 from app.services.care import care_for
 from app.store import store
 from ehr.clinical_scores import egfr_ckd_epi_2021
@@ -315,8 +315,9 @@ def _build_cardiologist_narrative(patient_id: str,
                                   ptt: Dict[str, Any],
                                   ehr_corr: Dict[str, Any],
                                   promoted_scenarios: List[Dict[str, Any]],
-                                  accepted_recommendations: List[str]) -> str:
-    """Generate deterministic state- and physics-grounded consult note."""
+                                  accepted_recommendations: List[str],
+                                  opening: Optional[str] = None) -> str:
+    """Keep the clinical impression, history and referral instructions local."""
     sbp = pressures["SBP"]
     dbp = pressures["DBP"]
     map_p = pressures["MAP"]
@@ -329,13 +330,13 @@ def _build_cardiologist_narrative(patient_id: str,
     bp_cat = hemodynamics["bp_category"]
 
     findings_parts = [
-        (
+        opening or (
             f"The longitudinal filter estimates BP at "
             f"{sbp:.1f}/{dbp:.1f} mmHg (MAP {map_p:.1f} mmHg, PP {pp:.1f} mmHg; {bp_cat}), "
-            f"HR {hr_val:.1f} bpm, SV {sv_val:.1f} mL, and CO {co_val:.2f} L/min. "
-            f"Latent vascular estimates show R = {r_val:.2f} mmHg*s/mL and C = {c_val:.2f} mL/mmHg "
-            f"({compliance['category']})."
-        )
+            f"HR {hr_val:.1f} bpm, SV {sv_val:.1f} mL, and CO {co_val:.2f} L/min."
+        ),
+        f"Latent vascular estimates show R = {r_val:.2f} mmHg*s/mL and C = {c_val:.2f} mL/mmHg "
+        f"({compliance['category']}).",
     ]
     if ptt["available"]:
         findings_parts.append(
@@ -448,7 +449,7 @@ def _merge_patient_observations(patient_id: str, inline_observations: Any) -> Li
 
 def build_cardiologist_dossier(principal: Principal,
                                patient_id: str, *,
-                               use_ai: bool = False) -> Dict[str, Any]:
+                               use_ai: bool = True) -> Dict[str, Any]:
     """Assemble and return the comprehensive specialist cardiologist dossier."""
     patient = require_patient_access(principal, patient_id, scope="read")
     require_hospital_access(principal, patient.hospital_id,
@@ -559,7 +560,11 @@ def build_cardiologist_dossier(principal: Principal,
     guidelines = _build_state_aware_guidelines(
         hemodynamics, diurnal_dynamics, ehr_correlates)
 
+    plan = care_for(patient_id)
+    written = narratives.specialist(patient, hemodynamics, plan) if use_ai else None
+    origin = written[1] if written else {"source": "deterministic_rules"}
     narrative = _build_cardiologist_narrative(
+        opening=written[0]["specialist"] if written else None,
         patient_id=patient_id,
         hemodynamics=hemodynamics,
         pressures=pressures,
@@ -571,9 +576,6 @@ def build_cardiologist_dossier(principal: Principal,
         accepted_recommendations=accepted_recommendations,
     )
 
-    # Numeric token membership cannot verify clinical reasoning, direction of
-    # a change, or who said what. Never send identifiers or notes to a model.
-    plan = care_for(patient_id)
     dossier = {
         "patient_id": patient_id,
         "hospital_id": hospital_id,
@@ -597,10 +599,10 @@ def build_cardiologist_dossier(principal: Principal,
         "care_plan": plan,
         "specialist_consult_narrative": {
             "text": narrative,
-            "source": "deterministic_rules",
+            **origin,
             "verification": "clinical_review_required",
         },
-        "validation_status": {"deterministic": "True"},
+        "validation_status": {"deterministic": "True", "explanation_source": origin["source"]},
         "disclaimer": REPORT_DISCLAIMER,
     }
 

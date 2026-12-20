@@ -3,6 +3,7 @@
 import time
 from copy import deepcopy
 
+from app.services import narratives
 from app.store import store
 from twin.care import RED_FLAGS, care_plan, day
 
@@ -18,7 +19,7 @@ def care_for(patient_id):
     return care_plan(records, store.list_observations(patient_id, limit=50), time.time())
 
 
-def with_care(report, plan):
+def with_care(report, plan, *, patient=None):
     """Refresh advice without rewriting a historical model report."""
     if not report or not report.get("patient_summary"):
         return report
@@ -43,9 +44,15 @@ def with_care(report, plan):
     summary["source"] = clinician["source"] = "deterministic_rules"
     recorded = plan.get("latest_recorded_bp")
     historical = (report.get("estimate_provenance") or {}).get("historical")
+    recorded_line = None
     if recorded and not historical:
         label = {"clinic_cuff": "Clinic cuff", "home_cuff": "Home cuff"}.get(
             recorded.get("bp_source"), "Recorded BP (source unspecified)")
+        recorded_line = (f"{recorded['sbp']:g}/{recorded['dbp']:g} mmHg "
+                         f"({label}, {day(recorded['measurement_timestamp'])})")
+    if patient is not None and narratives.summaries(patient, report, plan, recorded_line):
+        return report
+    if recorded_line:
         line = (f"{label} on {day(recorded['measurement_timestamp'])} "
                 f"was {recorded['sbp']:g}/{recorded['dbp']:g} mmHg.")
         clinician["text"] = f"{line} {clinician.get('text', '')}".strip()

@@ -6,7 +6,6 @@ in ``assistant_scenarios`` only, never as EHR/sensor/fusion/twin events.
 
 from __future__ import annotations
 
-import os
 import re
 import time
 import uuid
@@ -27,10 +26,12 @@ from app.security.rbac import (
     require_hospital_access,
     require_patient_access,
 )
+from app.services import narratives
 from app.services.care import care_for, with_care
 from app.services.identity import ensure_identity_schema
 from app.store import store
 from deployment.config import settings
+from deployment.hosted import api_client, enabled
 from physiology.numerical_windkessel import (
     C_RANGE,
     R_RANGE,
@@ -304,128 +305,11 @@ def _explain(baseline: Dict[str, Any], scenario_theta: np.ndarray,
 
 _OLLAMA_CACHE: Dict[str, Any] = {"checked_at": 0.0, "client": None}
 _OLLAMA_CACHE_TTL_S = 30.0
-_API_CLIENT_CACHE: Dict[Tuple[Any, ...], Any] = {}
-
-
-def _env_flag(name: str, default: bool) -> bool:
-    raw = os.environ.get(name)
-    if raw is None:
-        return default
-    return raw.strip().lower() in ("1", "true", "yes", "on")
-
-
-def _api_client() -> Any:
-    """Return GeminiInteractionsClient or OpenAICompatibleClient when configured."""
-    if not _env_flag("LLM_API_ENABLED", settings.llm_api_enabled):
-        return None
-    provider = (
-        os.environ.get("LLM_PROVIDER") or settings.llm_provider or "auto"
-    ).strip().lower()
-    gemini_key = (
-        os.environ.get("GEMINI_API_KEY")
-        or os.environ.get("GOOGLE_API_KEY")
-        or settings.gemini_api_key
-    )
-    generic_key = (
-        os.environ.get("LLM_API_KEY")
-        or os.environ.get("GROQ_API_KEY")
-        or os.environ.get("QWEN_API_KEY")
-        or os.environ.get("OPENAI_API_KEY")
-        or settings.llm_api_key
-    )
-    model_env = (os.environ.get("LLM_API_MODEL") or "").strip()
-    is_gemini_model = model_env.lower().startswith(("gemini-", "gemma-", "models/"))
-    try:
-        timeout = float(
-            os.environ.get("LLM_API_TIMEOUT_S") or settings.llm_api_timeout_s)
-    except (TypeError, ValueError):
-        timeout = settings.llm_api_timeout_s
-
-    use_gemini = provider == "gemini" or (
-        provider == "auto"
-        and (
-            bool(gemini_key and str(gemini_key).strip())
-            or (bool(generic_key and str(generic_key).strip()) and is_gemini_model)
-        )
-    )
-    if use_gemini:
-        key = str(gemini_key or generic_key or "").strip()
-        if not key:
-            return None
-        from agents.agent_two import (
-            FallbackLLMClient,
-            GeminiInteractionsClient,
-            OpenAICompatibleClient,
-        )
-
-        model = (
-            os.environ.get("GEMINI_MODEL")
-            or (model_env if (provider == "gemini" or is_gemini_model) else None)
-            or settings.gemini_model
-        )
-        thinking = (
-            os.environ.get("GEMINI_THINKING_LEVEL")
-            or settings.gemini_thinking_level
-            or ""
-        )
-        backup_key = str(generic_key or "").strip()
-        has_backup = (
-            provider == "auto"
-            and bool(backup_key)
-            and backup_key != key
-            and not is_gemini_model
-        )
-        backup_url = (os.environ.get("LLM_API_URL") or settings.llm_api_url) if has_backup else ""
-        backup_model = (model_env or settings.llm_api_model) if has_backup else ""
-        cache_key = (
-            "gemini", key, str(model).strip(), float(timeout), thinking,
-            backup_key, str(backup_url), str(backup_model),
-        )
-        cached = _API_CLIENT_CACHE.get(cache_key)
-        if cached is not None:
-            return cached
-        primary = GeminiInteractionsClient(
-            api_key=key,
-            model=cache_key[2],
-            timeout=cache_key[3],
-            thinking_level=thinking or None,
-        )
-        if has_backup:
-            secondary = OpenAICompatibleClient(
-                api_key=backup_key,
-                model=backup_model,
-                base_url=backup_url,
-                timeout=cache_key[3],
-            )
-            client: Any = FallbackLLMClient([primary, secondary])
-        else:
-            client = primary
-        _API_CLIENT_CACHE[cache_key] = client
-        return client
-
-    if not generic_key or not str(generic_key).strip():
-        return None
-    from agents.agent_two import OpenAICompatibleClient
-
-    base_url = os.environ.get("LLM_API_URL") or settings.llm_api_url
-    model = model_env or settings.llm_api_model
-    cache_key = ("openai", str(generic_key).strip(), str(base_url), str(model), float(timeout))
-    cached = _API_CLIENT_CACHE.get(cache_key)
-    if cached is not None:
-        return cached
-    client = OpenAICompatibleClient(
-        api_key=cache_key[1],
-        model=cache_key[3],
-        base_url=cache_key[2],
-        timeout=cache_key[4],
-    )
-    _API_CLIENT_CACHE[cache_key] = client
-    return client
 
 
 def _ollama_client() -> Any:
     """Return Ollama when enabled & reachable, else the hosted API client."""
-    if _env_flag("OLLAMA_ENABLED", settings.ollama_enabled):
+    if enabled("OLLAMA_ENABLED", settings.ollama_enabled):
         now = time.monotonic()
         checked_at = float(_OLLAMA_CACHE.get("checked_at") or 0.0)
         if now - checked_at < _OLLAMA_CACHE_TTL_S:
@@ -450,7 +334,7 @@ def _ollama_client() -> Any:
             _OLLAMA_CACHE["client"] = client if available else None
             if _OLLAMA_CACHE["client"] is not None:
                 return _OLLAMA_CACHE["client"]
-    return _api_client()
+    return api_client()
 
 
 def _stage_error_message(exc: StageError) -> str:
@@ -499,9 +383,9 @@ def _persist_scenario(principal: Principal, patient_id: str,
 def what_if(principal: Principal, patient_id: str,
             changes: List[Dict[str, Any]], *, persist: bool = True,
             baseline_scenario_id: Optional[str] = None,
-            combine_with_previous: bool = False
+            combine_with_previous: bool = False, use_ai: bool = True
             ) -> Dict[str, Any]:
-    require_patient_access(principal, patient_id, scope="write")
+    patient = require_patient_access(principal, patient_id, scope="write")
     if combine_with_previous and not baseline_scenario_id:
         raise StageError("assistant", "baseline_required",
                          "Select the scenario ID to build on.", 422)
@@ -512,6 +396,9 @@ def what_if(principal: Principal, patient_id: str,
                    not parent["result"].get("plausible")):
         raise StageError("assistant", "invalid_baseline", "Start a new simulation.", 422)
     result = _compute_scenario(patient_id, changes, parent=parent)
+    origin = None
+    if persist and use_ai and care_for(patient_id)["review"] not in narratives.URGENT:
+        origin = narratives.scenario(patient, result)
     scenario_id = (_persist_scenario(
         principal, patient_id, {"changes": changes, "baseline_scenario_id": baseline_scenario_id}, result)
         if persist else None)
@@ -523,6 +410,8 @@ def what_if(principal: Principal, patient_id: str,
         **result,
         "chart_id": scenario_id or "",
         "validation_status": {"deterministic": "True",
+                              "explanation_source": origin["source"] if origin else "deterministic",
+                              "explanation_model": origin["model"] if origin else None,
                               "clinical_validation": "research_only"},
     }
 
@@ -842,7 +731,7 @@ def _parse_proposal(text, patient_id):
     from agents.agent_two import build_schema, build_system_prompt, parse_llm_output
     from app.assistant_models import WhatIfChange
 
-    if not _env_flag("CARDIOSYNX_ALLOW_LANGUAGE_PARSER", False):
+    if not enabled("CARDIOSYNX_ALLOW_LANGUAGE_PARSER", False):
         return None, "disabled"
     client = _ollama_client()
     if client is None:
@@ -893,7 +782,7 @@ def message(principal: Principal, patient_id: str, text: str, *,
                 body = "There are fewer than two eligible clinic days. " + body
         return reply("care", body, action=intent)
     if action == "show_current":
-        report = with_care(store.get_report(patient_id), plan)
+        report = with_care(store.get_report(patient_id), plan, patient=patient if include_explanation else None)
         if not report or not report.get("pressure"):
             return reply("defer", "There is no visit estimate to explain. " + CHECK)
         p = report["pressure"]
@@ -901,6 +790,9 @@ def message(principal: Principal, patient_id: str, text: str, *,
         body = (f"Latest saved research estimate at {report.get('generated_from_timestamp_iso', 'unknown time')} "
                 f"is {p['SBP']['value']:.0f}/{p['DBP']['value']:.0f} mmHg. "
                 + summary.get("status_text", CHECK))
+        if summary.get("mode") == "constrained_composition":
+            status.update(explanation_source=summary["source"], explanation_model=summary["model"])
+            body = f"Latest saved research estimate at {report.get('generated_from_timestamp_iso', 'unknown time')}. " + summary["text"]
         return reply("show_current", body, action=intent, report=report)
     if action == "reset":
         # The client discards its selected ID. Persisted scenarios have an explicit DELETE route.
@@ -911,12 +803,13 @@ def message(principal: Principal, patient_id: str, text: str, *,
                      "To fit a pressure target, supply SBP or DBP.", action=intent)
     if action == "what_if":
         try:
-            result = what_if(principal, patient_id, intent["changes"])
+            result = what_if(principal, patient_id, intent["changes"], use_ai=include_explanation)
         except StageError as exc:
             if exc.status_code in (401, 403):
                 raise
             return reply("defer", _stage_error_message(exc), action=intent)
         status["simulation_mode"] = result["simulation_mode"]
+        status.update(result["validation_status"])
         body = result["explanation"] if include_explanation else " ".join(result["warnings"])
         return reply("what_if", body, action=intent, report=result["scenario"]["report"],
                      scenario_id=result["scenario_id"], chart_id=result["chart_id"])

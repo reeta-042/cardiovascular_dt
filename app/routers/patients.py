@@ -123,21 +123,21 @@ def timeline_csv(patient_id: str,
 
 
 @router.get("/{patient_id}/reports")
-def reports(patient_id: str,
+def reports(patient_id: str, ai: bool = True,
             principal: Principal = Depends(get_principal)):
-    return tenants.patient_reports(principal, patient_id)
+    return tenants.patient_reports(principal, patient_id, use_ai=ai)
 
 
 @router.get("/{patient_id}/cardiologist-dossier")
 def cardiologist_dossier(patient_id: str,
-                         ai: bool = Query(default=False, deprecated=True),
+                         ai: bool = True,
                          principal: Principal = Depends(get_principal)):
     return dossier.build_cardiologist_dossier(principal, patient_id, use_ai=ai)
 
 
 @router.get("/{patient_id}/cardiologist-dossier/pdf")
 def cardiologist_dossier_pdf(patient_id: str,
-                             ai: bool = Query(default=False, deprecated=True),
+                             ai: bool = True,
                              download: bool = Query(default=False, description="Request a file attachment instead of inline preview."),
                              principal: Principal = Depends(get_principal)):
     from app.services.dossier_pdf import render_cardiologist_dossier_pdf

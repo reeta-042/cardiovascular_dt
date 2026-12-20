@@ -281,8 +281,9 @@ Keep patient information off device labels and out of device metadata.
   category. A later recording can use the new prior. Original capture
   reports retain the information available at acquisition.
 * Show `report.patient_summary.text` or `report.clinician_summary.text`.
-  Keep `safety_advice` separate from active `red_flags`. These summaries
-  and the specialist narrative are rule-based.
+  Keep `safety_advice` separate from active `red_flags`. Use each summary's
+  `source` and optional `model` to credit the writer. For the consult, read
+  the same fields on `specialist_consult_narrative`.
 * Use `GET /patients/{patient_id}/charts/baseline` and its `metadata.baseline`
   to initialize simulations. Plot both returned series on the same
   `metadata.shared_domain.x` and `.y` axes. An explicit SBP or DBP is a
@@ -297,6 +298,43 @@ Keep patient information off device labels and out of device metadata.
 Run `python scripts/clinic_demo.py --demo-pdf demo.pdf` to exercise the
 workflow on an isolated synthetic database and save a clinician handover
 with two example selections. Choose a new filename for each run.
+
+### Hosted narrative generation
+
+The fusion model, longitudinal filter, Windkessel simulation and care rules
+determine the values, comparisons, warnings and actions. The language model
+arranges approved clauses into paragraphs. It sees placeholders and the
+allowed phrasing, including the direction of changes for hypothetical scenarios.
+Patient IDs, notes, raw readings and actual numbers stay out of writer requests.
+The server verifies every clause before inserting values. Only anonymous layouts
+are reused for up to five minutes. This follows the MoBayes separation of
+reasoning and language. The interview remains a fixed safety-first sequence.
+
+Set `LLM_API_ENABLED=true`, `CARDIOSYNX_AI_NARRATIVES=true` and `LLM_PROVIDER=auto`
+on the API service. Set `GEMINI_API_KEY` and `GROQ_API_KEY` as backend secrets.
+The default order is Gemini 4 Hydrogen, Qwen on Groq, Gemini 4 Neon with the
+same Google key, then local rules. Missing keys skip the corresponding models.
+An empty `GEMINI_FALLBACK_MODEL` disables the second Gemini model.
+Invalid responses and timeouts trigger failover. A transient primary outage
+gives backups priority for 30 seconds.
+
+* `GET /health/ready` shows the configured order under `components.llm_api.route`.
+  To check live credentials and structured responses in the deployed environment,
+  run `python -m deployment.check_narratives`. It makes potentially billable
+  synthetic requests to each configured model without opening a patient chart.
+* With active consent, refresh analysis, reports or the specialist dossier and
+  PDF. The writer handles eligible summaries and the opening specialist findings.
+  The impression, follow-up, red flags and safety advice remain local. A fresh
+  reading is unnecessary. A previous saved simulation retains its original wording.
+* Use `validation_status.explanation_source` and `explanation_model` for new
+  what-if results and assistant explanations. The `deterministic` indicator
+  refers to the computation. A source of `deterministic` or `deterministic_rules`
+  means the text came from local rules. Display the returned warning text intact.
+* Use `?ai=false` on analysis, reports, dossier, PDF or what-if for a local
+  response, or set `CARDIOSYNX_AI_NARRATIVES=false` service-wide.
+  Parsing ambiguous free-text simulation requests is a separate opt-in.
+  Enabling `CARDIOSYNX_ALLOW_LANGUAGE_PARSER` and sending `use_language_parser=true`
+  can forward user-supplied text to a provider. Proposed changes require confirmation.
 
 ### Run Automated Tests
 

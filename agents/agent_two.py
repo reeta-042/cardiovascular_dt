@@ -13,6 +13,7 @@
 
 from __future__ import annotations
 
+import http.client
 import json
 import logging
 import os
@@ -22,6 +23,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
+from types import SimpleNamespace
 from urllib.parse import urlparse
 
 PARAMETERS = {
@@ -321,7 +323,7 @@ class OpenAICompatibleClient(LLMClient):
                     continue
                 raise LLMUnavailable(
                     f"LLM API returned {self._http_error_detail(exc)}") from exc
-            except (OSError, ValueError, KeyError, TypeError) as exc:
+            except (OSError, ValueError, KeyError, TypeError, AttributeError, IndexError) as exc:
                 raise LLMUnavailable(f"LLM API request failed: {exc}") from exc
         raise LLMUnavailable(f"LLM API returned HTTP 400: {last_exc}")
 
@@ -350,10 +352,9 @@ DEFAULT_GEMINI_MODEL = "gemini-4-hydrogen"
 
 
 class GeminiInteractionsClient(LLMClient):
-    """Google Gemini Interactions API client (google-genai >= 3.8.0).
+    """Google Gemini Interactions API via the SDK or the same REST endpoint.
 
-    Always passes ``store=False`` so patient-derived clinical context is not
-    retained server-side.
+    Requests stateless interactions with ``store=False``.
     """
 
     provider_name = "gemini"
@@ -388,10 +389,8 @@ class GeminiInteractionsClient(LLMClient):
             return self._client
         try:
             from google import genai
-        except ImportError as exc:
-            raise LLMUnavailable(
-                "google-genai SDK is not installed; install `google-genai>=3.8.0`"
-            ) from exc
+        except ImportError:
+            return None
         http_options = {
             "api_version": "v1beta",
             "timeout": int(self.timeout * 1000),
@@ -402,24 +401,36 @@ class GeminiInteractionsClient(LLMClient):
         try:
             client = genai.Client(api_key=self.api_key, http_options=http_options)
         except TypeError:
-            client = genai.Client(api_key=self.api_key)
-        except Exception:
+            # A legacy SDK may not accept http_options.
             client = genai.Client(api_key=self.api_key)
         if not hasattr(client, "interactions"):
-            raise LLMUnavailable(
-                "installed google-genai SDK does not expose the Interactions API; "
-                "upgrade to `google-genai>=3.8.0`"
-            )
+            return None
         self._client = client
         return client
 
+    def _rest_interaction(self, kwargs):
+        """The Python 3.9 offline image lacks the modern Interactions SDK."""
+        body = {k: v for k, v in kwargs.items() if k not in ("timeout", "automatic_continuation")}
+        connection = http.client.HTTPSConnection("generativelanguage.googleapis.com", timeout=self.timeout)
+        try:
+            connection.request("POST", "/v1beta/interactions", json.dumps(body).encode(), headers={
+                "Content-Type": "application/json", "x-goog-api-key": self.api_key,
+            })
+            response = connection.getresponse()
+            if response.status != 200:
+                raise LLMUnavailable(f"Gemini returned HTTP {response.status}")
+            return json.loads(response.read(), object_hook=lambda obj: SimpleNamespace(**obj))
+        finally:
+            connection.close()
+
     def _create_with_deadline(self, client, kwargs: dict):
-        """Invoke ``client.interactions.create`` with a hard non-blocking deadline."""
+        """Apply the same deadline to both transports."""
         result_q: queue.Queue = queue.Queue(maxsize=1)
 
         def _worker():
             try:
-                result_q.put((True, client.interactions.create(**kwargs)))
+                result = self._rest_interaction(kwargs) if client is None else client.interactions.create(**kwargs)
+                result_q.put((True, result))
             except Exception as exc:  # noqa: BLE001 - bridged back to caller thread
                 result_q.put((False, exc))
 
@@ -477,8 +488,8 @@ class GeminiInteractionsClient(LLMClient):
         return formatted or ""
 
     def _call_interaction(self, kwargs: dict) -> str:
-        client = self._sdk_client()
         try:
+            client = self._sdk_client()
             try:
                 interaction = self._create_with_deadline(client, kwargs)
             except Exception as first_exc:
@@ -488,13 +499,11 @@ class GeminiInteractionsClient(LLMClient):
                 if "automatic_continuation" in err_low and "automatic_continuation" in retried:
                     retried.pop("automatic_continuation", None)
                     changed = True
-                if (
-                    "schema" in err_low
-                    or "response_format" in err_low
-                    or "response_mime_type" in err_low
-                ) and ("response_format" in retried or "response_mime_type" in retried):
-                    retried.pop("response_format", None)
-                    retried.pop("response_mime_type", None)
+                if (any(term in err_low for term in ("schema", "response_format", "response_mime_type"))
+                        and "response_format" in retried):
+                    # Earlier Interactions SDKs took a bare schema + MIME type.
+                    retried["response_format"] = retried["response_format"]["schema"]
+                    retried["response_mime_type"] = "application/json"
                     changed = True
                 if "thinking" in err_low and "thinking_level" in (retried.get("generation_config") or {}):
                     gc = dict(retried["generation_config"])
@@ -516,8 +525,7 @@ class GeminiInteractionsClient(LLMClient):
             "input": self._format_messages(messages),
             "store": False,
             "automatic_continuation": False,
-            "response_format": schema,
-            "response_mime_type": "application/json",
+            "response_format": {"type": "text", "mime_type": "application/json", "schema": schema},
             "generation_config": self._generation_config(2048),
             "timeout": self.timeout,
         }
@@ -573,7 +581,7 @@ class FallbackLLMClient(LLMClient):
             return indexed[1:] + indexed[:1]
         return indexed
 
-    def _run(self, method: str, *args):
+    def _run(self, method: str, *args, validate=None):
         log = logging.getLogger("cardiotwin.llm")
         errors: list[str] = []
         for idx, client in self._ordered():
@@ -582,21 +590,27 @@ class FallbackLLMClient(LLMClient):
                 continue
             try:
                 out = fn(*args)
+                if validate is not None:
+                    out = validate(out)
                 self._local.last_provider = getattr(client, "provider_name", "llm_api")
                 if idx == 0:
                     self._cooldown_until = 0.0
-                return out
+                return (out, client) if validate is not None else out
             except LLMUnavailable as exc:
                 prov = getattr(client, "provider_name", type(client).__name__)
-                errors.append(f"{prov}: {exc}")
+                errors.append(f"{prov}: unavailable")
                 low = str(exc).lower()
                 if idx == 0 and any(tok in low for tok in ("503", "429", "timed out", "high demand", "unavailable")):
                     self._cooldown_until = time.monotonic() + self.primary_cooldown_s
-                log.warning("LLM provider %s failed (%s); trying fallback", prov, str(exc)[:140])
+                log.warning("LLM provider %s failed or returned an unusable response", prov)
         raise LLMUnavailable(" | ".join(errors) or "no LLM provider available")
 
     def complete_json(self, system: str, messages: list, schema: dict) -> str:
         return self._run("complete_json", system, messages, schema)
+
+    def checked_json(self, system, messages, schema, validate):
+        """Reject unsafe completions before recording success or choosing a source."""
+        return self._run("complete_json", system, messages, schema, validate=validate)
 
     def generate(self, prompt: str, system: str = "", temperature: float = 0.2) -> str:
         return self._run("generate", prompt, system, temperature)

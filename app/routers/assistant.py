@@ -55,11 +55,11 @@ def validate_action(payload: ActionValidateRequest,
 
 @router.post("/patients/{patient_id}/what-if",
              response_model=WhatIfResponse)
-def what_if(patient_id: str, payload: WhatIfRequest,
+def what_if(patient_id: str, payload: WhatIfRequest, ai: bool = True,
             principal: Principal = Depends(get_principal)):
     return assistant.what_if(principal, patient_id,
                              [item.model_dump() for item in payload.changes],
-                             combine_with_previous=payload.combine_with_previous,
+                             combine_with_previous=payload.combine_with_previous, use_ai=ai,
                              baseline_scenario_id=payload.baseline_scenario_id)
 
 

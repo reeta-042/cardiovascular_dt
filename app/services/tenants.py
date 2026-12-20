@@ -555,16 +555,16 @@ def patient_observations(principal: Principal, patient_id: str, *,
             "count": len(rows)}
 
 
-def patient_reports(principal: Principal, patient_id: str) -> Dict[str, Any]:
+def patient_reports(principal: Principal, patient_id: str, *, use_ai=True) -> Dict[str, Any]:
     from app.security.rbac import require_patient_access
     from app.services import assistant
     from app.services.care import care_for, with_care
     from app.store import store
-    require_patient_access(principal, patient_id, scope="read")
+    patient = require_patient_access(principal, patient_id, scope="read")
     promoted = assistant.list_promoted_scenarios(principal, patient_id, for_patient=True)
     plan = care_for(patient_id)
     return {
-        "report": sanitize(with_care(store.get_report(patient_id), plan)),
+        "report": sanitize(with_care(store.get_report(patient_id), plan, patient=patient if use_ai else None)),
         "care_plan": sanitize(plan),
         "fusion": sanitize(store.get_fusion(patient_id)),
         "twin_state": sanitize(store.get_twin_state(patient_id)),

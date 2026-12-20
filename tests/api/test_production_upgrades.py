@@ -23,9 +23,9 @@ from app.db import session_scope
 from app.main import app
 from app.persistence_models import AuditEntryRow, PatientRow
 from app.security.rate_limit import reset_rate_limits
-from app.services.assistant import _API_CLIENT_CACHE, _api_client
 from app.services.observations import _downsample_waveform
 from app.store import store
+from deployment.hosted import _clients, api_client
 from twin.analysis_layer import REPORT_DISCLAIMER
 from twin.state_schema import State
 
@@ -51,7 +51,7 @@ class ProductionUpgradesTests(unittest.TestCase):
 
     def setUp(self):
         reset_rate_limits()
-        _API_CLIENT_CACHE.clear()
+        _clients.cache_clear()
 
     def _register(self, label: str = "staff"):
         suffix = uuid.uuid4().hex[:10]
@@ -143,7 +143,7 @@ class ProductionUpgradesTests(unittest.TestCase):
         }
         with patch.dict(os.environ, env, clear=False), \
              patch.dict(sys.modules, {"google": fake_google, "google.genai": fake_genai}):
-            client = _api_client()
+            client = api_client()
             self.assertEqual(client.provider_name, "gemini")
             self.assertEqual(client.model, "gemini-4-hydrogen")
 
@@ -166,8 +166,8 @@ class ProductionUpgradesTests(unittest.TestCase):
             self.assertEqual(kw.get("generation_config", {}).get("thinking_level"), "low")
             self.assertNotIn("temperature", kw.get("generation_config", {}))
             self.assertIn("system_instruction", kw)
-        self.assertEqual(calls[0]["response_mime_type"], "application/json")
-        self.assertIn("response_format", calls[0])
+        self.assertEqual(calls[0]["response_format"]["mime_type"], "application/json")
+        self.assertIn("schema", calls[0]["response_format"])
 
     def test_gemini_deadline_guard_fails_fast_on_hung_sdk(self):
         from agents.agent_two import GeminiInteractionsClient, LLMUnavailable
