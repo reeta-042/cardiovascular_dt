@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Optional
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Response
 
 from app.security.principal import Principal, get_principal
 from app.services import tenants
@@ -136,7 +136,7 @@ def revoke_link_code(hospital_id: str, code_id: str,
 
 
 @router.get("/{hospital_id}/triage", response_model=PatientTriageResponse)
-def triage(hospital_id: str,
+def triage(hospital_id: str, response: Response,
            doctor_id: Optional[str] = Query(default=None),
            assigned_to_me: bool = Query(default=False),
            risk_category: Optional[str] = Query(default=None),
@@ -144,6 +144,7 @@ def triage(hospital_id: str,
            limit: int = Query(default=50, ge=1, le=200),
            offset: int = Query(default=0, ge=0),
            principal: Principal = Depends(get_principal)):
+    response.headers["Cache-Control"] = "private, no-store"
     return tenants.hospital_triage(
         principal, hospital_id, doctor_id=doctor_id,
         assigned_to_me=assigned_to_me, risk_category=risk_category,

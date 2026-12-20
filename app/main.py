@@ -45,6 +45,8 @@ from app.services import assistant, uploads
 from app.services.care import care_for, with_care
 from app.services.observations import (
     auto_fuse_observation,
+)
+from app.services.observations import (
     refresh_analysis as _refresh_analysis,
 )
 from app.store import store
@@ -272,7 +274,8 @@ def _sensor_for(patient_id: str, req: FusionRequest) -> Dict[str, Any]:
 
 def _fusion(patient_id: str, req: FusionRequest,
             principal: Principal) -> Dict[str, Any]:
-    require_patient_access(principal, patient_id, scope="write")
+    patient = require_patient_access(principal, patient_id, scope="write")
+    writer = patient if getattr(req, "include_report", True) else None
     record = (_validated_record(req.record, expected_patient=patient_id)
               if req.record is not None else None)
     if record is None and req.record_id is not None:
@@ -315,6 +318,7 @@ def _fusion(patient_id: str, req: FusionRequest,
                 state = State.from_dict(twin_state)
                 source_record = record or {}
                 bundle = _refresh_analysis(patient_id, state, source_record)
+                bundle["report"] = with_care(bundle["report"], care_for(patient_id), patient=writer)
                 pressures = {
                     key: value["value"]
                     for key, value in bundle["report"]["pressure"].items()
@@ -346,7 +350,7 @@ def _fusion(patient_id: str, req: FusionRequest,
             timestamp=now, use_cached_prior=False, skipped_reason=prior_fallback_reason)
     except (ValueError, KeyError, TypeError, ObservationError) as exc:
         raise StageError("fusion", "fusion_failed", str(exc), 422) from exc
-    result["report"] = with_care(result["report"], care_for(patient_id))
+    result["report"] = with_care(result["report"], care_for(patient_id), patient=writer)
     return {
         "api_version": API_VERSION, "patient_id": patient_id, **result,
         "validation_status": {"deterministic": "True"},
@@ -531,9 +535,9 @@ def create_app() -> FastAPI:
         return {"patient_id": patient_id, **care_for(patient_id)}
 
     @app.get("/patients/{patient_id}/analysis", dependencies=auth)
-    def patient_analysis(patient_id: str,
+    def patient_analysis(patient_id: str, ai: bool = True,
                          principal: Principal = Depends(get_principal)):
-        require_patient_access(principal, patient_id, scope="read")
+        patient = require_patient_access(principal, patient_id, scope="read")
         report = store.get_report(patient_id)
         state = store.get_twin_state(patient_id)
         if report is None and state is None:
@@ -545,7 +549,7 @@ def create_app() -> FastAPI:
         return {
             "api_version": API_VERSION,
             "patient_id": patient_id,
-            "report": with_care(report, plan),
+            "report": with_care(report, plan, patient=patient if ai else None),
             "twin_state": state,
             "care_plan": plan,
             "state_kind": "longitudinal_filter",

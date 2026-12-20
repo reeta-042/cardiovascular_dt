@@ -1,6 +1,7 @@
 """Exercise the clinic journey with synthetic data. Run from the repository root.
 
 Default: an isolated migrated SQLite database, ASGI and the slim NumPy path.
+--demo-pdf PATH saves a synthetic clinician handover from that local test.
 --render-synthetic: explicitly create test users and a private synthetic clinic
 on the named Render service. Accounts and audit records persist. No notifications.
 """
@@ -8,7 +9,6 @@ import argparse
 import hashlib
 import json
 import os
-from pathlib import Path
 import secrets
 import subprocess
 import sys
@@ -16,14 +16,14 @@ import tempfile
 import time
 import uuid
 from contextlib import ExitStack
+from functools import partial
+from pathlib import Path
 from urllib.parse import urlencode
 
 import httpx
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from sensor.binary_packet import encode_packet
-from sensor.synthetic import build_synthetic_ecg_ppg
 
 RENDER = "https://cardiovascular-dt.onrender.com"
 ORIGIN = "https://demo.example.com"
@@ -41,6 +41,9 @@ def require(condition, message):
 
 
 def packet(pid, did, captured, seed):
+    from sensor.binary_packet import encode_packet
+    from sensor.synthetic import build_synthetic_ecg_ppg
+
     ecg, ppg, _ = build_synthetic_ecg_ppg(1.12, 1.0, 74, 80, seed=seed)
     return encode_packet(ecg * 1000, ppg * 1000, patient_id=pid, device_id=did,
                          packet_id=str(uuid.uuid4()), sample_rate_hz=125,
@@ -72,7 +75,7 @@ def preview(client, pid, token, live):
         require(sample["patient_id"] == pid and sample["ecg"] == frame["ecg"], "bad relay")
 
 
-def clinic(client, live, tmp):
+def clinic(client, live, tmp, demo_pdf=None):
     errors = []
     cleanup = []
     passed = []
@@ -207,8 +210,16 @@ def clinic(client, live, tmp):
             require(len(plan["trends"]["clinic_cuff"]["days"]) == 2, "cuff history")
             require(summary["care_plan"]["review"] == plan["review"], "patient review mismatch")
             row = next(p for p in dashboard["patients"] if p["patient_id"] == pid)
-            require(row["reading_source"] == "clinic_cuff" and row["latest_sbp"] == 144
-                    and row["review"] == plan["review"], "dashboard mismatch")
+            require(row["review"] == plan["review"], "dashboard review mismatch")
+            if live and "latest_clinic_cuff" not in row:
+                require(row["reading_source"] == "clinic_cuff" and row["latest_sbp"] == 144,
+                        "legacy dashboard mismatch")
+            else:
+                require(row["reading_source"] == "research_estimate"
+                        and row["latest_sbp"] == visit["pressures"]["SBP"]
+                        and row["latest_clinic_cuff"]["sbp"] == 144
+                        and row["latest_recorded_bp"] == plan["latest_recorded_bp"],
+                        "dashboard readings mismatch")
             print("Review", plan["review"], "events", analysis["event_count"])
             interview = chart + "/assistant/check-in"
             ask = post("start interview", interview, {"topic": "diet"}, auth=patient)
@@ -223,6 +234,8 @@ def clinic(client, live, tmp):
                                         {"text": "Show my latest blood pressure"}))
 
         def scenario():
+            if not live:
+                baseline = get("simulation baseline", chart + "/charts/baseline")["metadata"]["baseline"]
             sim = post("heart rate scenario", chart + "/what-if",
                        {"changes": [{"parameter": "heart_rate", "mode": "change", "value": 5}]})
             sid = sim["scenario_id"]
@@ -230,9 +243,17 @@ def clinic(client, live, tmp):
             proposed = sim["scenario"]["pressures"]
             print("Simulation", sim.get("simulation_mode", "legacy"),
                   f"{bp['SBP']:.1f}/{bp['DBP']:.1f} -> {proposed['SBP']:.1f}/{proposed['DBP']:.1f}")
-            get("overlay", chart + "/charts/" + sim["chart_id"])
+            overlay = get("overlay", chart + "/charts/" + sim["chart_id"])
+            promotion = {"share_with_cardiologist": True, "clinician_notes": "Synthetic sensitivity check."}
+            if not live:
+                require(baseline["pressures"] == bp, "what-if baseline mismatch")
+                require(overlay["metadata"]["simulation_mode"] == "forward", "chart mode")
+                promotion["accepted_recommendations"] = [
+                    "Review the recorded clinic readings alongside the sensor estimate.",
+                    "Bring the blood pressure log to the follow-up visit.",
+                ]
             post("share with clinician", chart + "/what-if/" + sid + "/promote",
-                 {"share_with_cardiologist": True, "clinician_notes": "Synthetic sensitivity check."})
+                 promotion)
             if new:
                 require(sim["simulation_mode"] == "forward" and
                         abs(sim["pressure_delta_mmhg"]["SBP"]) > 0.1, "forward sensitivity")
@@ -265,6 +286,17 @@ def clinic(client, live, tmp):
                         {"json": {"status": "cancelled"}}))
         require(not appt["queued_reminders"], "unexpected reminder")
         get("patient appointment", chart + "/appointments", auth=patient)
+        if not live:
+            referral = chart + "/cardiologist-dossier"
+            details = get("review before export", referral)
+            require(abs(details["next_appointment_at"] - appt["scheduled_at"]) < 0.0001,
+                    "missing scheduled visit")
+            require(len(details["accepted_recommendations"]) == 2, "missing clinician selections")
+            download = call("save referral PDF", "GET", referral + "/pdf?download=true")
+            require(download.headers["Content-Disposition"].startswith("attachment;")
+                    and download.content.startswith(b"%PDF-")
+                    and hashlib.sha256(download.content).hexdigest() == download.headers["X-Content-SHA256"],
+                    "invalid download")
         if new:
             # Exercise the offline queue on a different capture following both prior visits.
             from sensor.offline import CaptureQueue, check_capture
@@ -286,16 +318,23 @@ def clinic(client, live, tmp):
         print("Synthetic clinical workflow finished.")
     finally:
         for step, method, path, args in reversed(cleanup):
-            optional(step, lambda: call(step, method, path, **args))
+            optional(step, partial(call, step, method, path, **args))
     print(len(passed), "HTTP checks and", len(errors), "failed sections.")
     require(not errors, ", ".join(errors))
+    if not live and demo_pdf:
+        with demo_pdf.open("xb") as output:
+            output.write(download.content)
+        print("Saved synthetic dossier", demo_pdf)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--render-synthetic", action="store_true",
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--demo-pdf", type=Path, help="Save the local synthetic dossier to a new PDF file.")
+    mode.add_argument("--render-synthetic", action="store_true",
                         help="Create persistent synthetic staff/patient accounts on the former Render API.")
-    live = parser.parse_args().render_synthetic
+    args = parser.parse_args()
+    live = args.render_synthetic
     with tempfile.TemporaryDirectory(dir=ROOT) as tmp, ExitStack() as stack:
         if live:
             client = httpx.Client(base_url=RENDER, timeout=100, follow_redirects=False)
@@ -310,12 +349,13 @@ def main():
                 OBJECT_STORE_BUCKET="", OBJECT_STORE_ENDPOINT="",
             )
             subprocess.run([sys.executable, "-m", "alembic", "upgrade", "head"], cwd=ROOT, check=True)
-            from app.main import app
-            from app.db import dispose
             from fastapi.testclient import TestClient
+
+            from app.db import dispose
+            from app.main import app
             stack.callback(dispose)
             client = TestClient(app, base_url="https://testserver", follow_redirects=False)
-        clinic(stack.enter_context(client), live, tmp)
+        clinic(stack.enter_context(client), live, tmp, args.demo_pdf)
 
 
 if __name__ == "__main__":

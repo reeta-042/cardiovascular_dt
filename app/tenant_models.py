@@ -115,6 +115,7 @@ class ConsentUpdate(BaseModel):
 class PatientResponse(BaseModel):
     patient_id: str
     hospital_id: Optional[str] = None
+    device_pairing_required: bool = True
     assigned_doctor_id: Optional[str] = None
     external_id: Optional[str] = None
     full_name: Optional[str] = None
@@ -211,6 +212,17 @@ class AssignDoctorRequest(BaseModel):
     doctor_id: Optional[str] = Field(default=None, max_length=36)
 
 
+class RecordedBP(BaseModel):
+    measurement_timestamp: float
+    sbp: float
+    dbp: float
+    heart_rate: Optional[float] = None
+
+
+class SourcedBP(RecordedBP):
+    bp_source: Optional[str] = None
+
+
 class PatientTriageItem(BaseModel):
     patient_id: str
     hospital_id: str
@@ -219,6 +231,8 @@ class PatientTriageItem(BaseModel):
     assigned_doctor_id: Optional[str] = None
     assigned_doctor_name: Optional[str] = None
     risk_category: str
+    latest_clinic_cuff: Optional[RecordedBP] = None
+    latest_recorded_bp: Optional[SourcedBP] = None
     reading_source: Optional[Literal["clinic_cuff", "research_estimate"]] = None
     review: Optional[str] = None
     next_action: Optional[str] = None

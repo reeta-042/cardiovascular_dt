@@ -4,20 +4,23 @@ from __future__ import annotations
 
 import os
 import tempfile
+import time
 import unittest
 import uuid
+from dataclasses import replace
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 import httpx
 from cryptography.exceptions import InvalidTag
-
 from fastapi.testclient import TestClient
 
 from app.db import session_scope
 from app.main import app
 from app.persistence_models import EdgeSyncRow
+from app.security.rate_limit import reset_rate_limits
 from app.store import store
+from deployment.config import Settings, settings
 from sensor.binary_packet import encode_packet, packet_sha256
 from sensor.offline import CaptureQueue, check_capture
 from sensor.synthetic import build_synthetic_ecg_ppg
@@ -27,6 +30,17 @@ class DeviceApiTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.client = TestClient(app)
+
+    def setUp(self):
+        reset_rate_limits()
+
+    def _enable_test_clinic(self, hid):
+        with patch.dict(os.environ, {"CARDIOTWIN_UNPAIRED_TEST_HOSPITALS": f" {hid} "}):
+            config = Settings()
+        config = replace(settings, auth_required=True,
+                         unpaired_test_hospitals=config.unpaired_test_hospitals)
+        for module in ("app.routers.sensor", "app.services.tenants", "app.security.principal"):
+            self.enterContext(patch(module + ".settings", config))
 
     def _admin(self):
         suffix = uuid.uuid4().hex[:12]
@@ -40,13 +54,188 @@ class DeviceApiTests(unittest.TestCase):
         body = reg.json()
         return body, {"Authorization": f"Bearer {body['access_token']}"}
 
-    def _packet(self, patient_id, device_id, seed=11):
+    def _packet(self, patient_id, device_id, seed=11, captured_us=1700000000000000):
         ecg, ppg, _ = build_synthetic_ecg_ppg(1.2, 1.0, 75.0, 80.0,
                                               seed=seed)
         return encode_packet(
             ecg, ppg, packet_id=str(uuid.uuid4()), patient_id=patient_id,
-            device_id=device_id, capture_start_us=1700000000000000,
+            device_id=device_id, capture_start_us=captured_us,
             sample_rate_hz=125)
+
+    def test_unpaired_test_clinic_patient_to_doctor(self):
+        admin, staff = self._admin()
+        hid = admin["user"]["memberships"][0]["hospital_id"]
+        self._enable_test_clinic(hid)
+        link = self.client.post(f"/hospitals/{hid}/link-codes", headers=staff, json={
+            "max_uses": 1, "doctor_id": admin["user"]["id"]}).json()
+        login = self.client.post("/auth/register", json={
+            "email": f"wearable-{uuid.uuid4().hex}@example.com",
+            "password": "StrongPass1", "account_type": "patient"}).json()
+        patient = {"Authorization": f"Bearer {login['access_token']}"}
+        pid = self.client.post("/users/link-hospital", headers=patient,
+                               json={"code": link["code"]}).json()["patient_id"]
+        chart = f"/patients/{pid}"
+        self.assertFalse(self.client.get(chart, headers=patient).json()["device_pairing_required"])
+        board = f"/hospitals/{hid}/triage?assigned_to_me=true"
+
+        def triage():
+            response = self.client.get(board, headers=staff)
+            self.assertEqual(response.status_code, 200, response.text)
+            self.assertIn("no-store", response.headers["cache-control"])
+            rows = response.json()["patients"]
+            self.assertEqual([row["patient_id"] for row in rows], [pid])
+            return rows[0]
+
+        self.assertIsNone(triage()["last_observation_time"])
+        self.assertEqual(self.client.get(board, headers=patient).status_code, 403)
+        ws = f"/ws/telemetry/{pid}"
+        with self.client.websocket_connect(
+                f"{ws}?role=subscriber&token={admin['access_token']}") as monitor, \
+                self.client.websocket_connect(
+                    f"{ws}?role=publisher&token={login['access_token']}") as phone:
+            self.assertEqual(monitor.receive_json()["role"], "subscriber")
+            self.assertEqual(phone.receive_json()["role"], "publisher")
+            phone.send_json({"type": "telemetry", "ecg": [0, 2, 0], "ppg": [0, 1, 0]})
+            self.assertEqual(phone.receive_json()["subscribers_reached"], 1)
+            self.assertEqual(monitor.receive_json()["patient_id"], pid)
+        self.assertIsNone(triage()["last_observation_time"])
+        did = str(uuid.uuid4())
+        start = int(time.time()) - 300
+        packet = self._packet(pid, did, captured_us=start * 1_000_000)
+        form = {"patient_id": pid, "device_id": did, "idempotency_key": str(uuid.uuid4())}
+        first = self.client.post("/sensor/uploads", headers=patient, data=form,
+                                 files={"file": ("capture.bin", packet)})
+        self.assertEqual(first.status_code, 202, first.text)
+        body = first.json()
+        self.assertEqual(body["device_pairing"], "unpaired_test")
+        self.assertEqual(body["status"], "processed")
+        self.assertTrue(body["plausible"])
+        self.assertEqual(self.client.get(f"/sensor/uploads/{body['upload_id']}/report",
+                                         headers=staff).status_code, 200)
+        row = triage()
+        self.assertEqual(row["reading_source"], "research_estimate")
+        self.assertEqual(row["last_observation_time"], start)
+        self.assertEqual(row["risk_category"], "Unknown")
+        self.assertFalse(row["has_emergency_alert"])
+        self.assertIsNone(row["latest_clinic_cuff"])
+
+        saved = self.client.post("/ehr/records", headers=patient, json={
+            "patient_id": pid, "measurement_timestamp": start + 45,
+            "structured_static": {"sbp": 120, "dbp": 80, "heart_rate": 72,
+                                  "age": 54, "sex": "F"}})
+        self.assertEqual(saved.status_code, 201, saved.text)
+        row = triage()
+        self.assertIsNone(row["latest_clinic_cuff"])
+        self.assertEqual(row["latest_recorded_bp"]["sbp"], 120)
+        self.assertIsNone(row["latest_recorded_bp"]["bp_source"])
+        self.assertEqual(row["risk_category"], "Unknown")
+        for role, path in ((staff, "/analysis"), (patient, "/reports")):
+            bundle = self.client.get(chart + path, headers=role).json()
+            self.assertEqual(bundle["care_plan"]["latest_recorded_bp"], row["latest_recorded_bp"])
+            self.assertIn("120/80", bundle["report"]["clinician_summary"]["text"])
+            self.assertIn("120/80", bundle["report"]["patient_summary"]["text"])
+
+        cuff = self.client.post("/ehr/records", headers=staff, json={
+            "patient_id": pid, "measurement_timestamp": start + 60,
+            "structured_static": {"sbp": 148, "dbp": 92, "heart_rate": 75,
+                                  "age": 54, "sex": "M"},
+            "care_context": {"bp_source": "clinic_cuff"}})
+        self.assertEqual(cuff.status_code, 201, cuff.text)
+        self.assertEqual(triage()["reading_source"], "clinic_cuff")
+        second = self._packet(pid, did, seed=12, captured_us=(start + 120) * 1_000_000)
+        sync = self.client.post("/sensor/uploads/sync", headers=patient,
+                                files={"files": ("new.bin", second)}).json()["results"][0]
+        self.assertEqual(sync["status"], "accepted", sync)
+        row = triage()
+        self.assertEqual(row["last_observation_time"], start + 120)
+        self.assertEqual(row["reading_source"], "research_estimate")
+        self.assertEqual(row["latest_sbp"], sync["upload"]["pressures"]["SBP"])
+        self.assertEqual(row["latest_hr"], sync["upload"]["hr_bpm"])
+        self.assertEqual(row["latest_clinic_cuff"]["sbp"], 148)
+        self.assertEqual(row["latest_recorded_bp"]["bp_source"], "clinic_cuff")
+        self.assertEqual(row["risk_category"], "Stage 2")
+        filtered = self.client.get(f"/hospitals/{hid}/triage", headers=staff,
+                                   params={"assigned_to_me": True,
+                                           "risk_category": "Hypertension Stage 2"})
+        self.assertEqual([item["patient_id"] for item in filtered.json()["patients"]], [pid])
+
+        late = self._packet(pid, did, seed=13, captured_us=(start + 30) * 1_000_000)
+        edge = self.client.post(chart + "/edge-sync", headers=staff,
+                                files={"files": ("older.bin", late)})
+        self.assertEqual(edge.json()["results"][0]["status"], "accepted")
+        self.assertEqual(triage()["last_observation_time"], start + 120)
+        self.assertEqual(self.client.get(chart + "/devices", headers=patient).json(), [])
+        self.assertEqual(self.client.get(chart + "/sensor-uploads",
+                                         headers=patient).json()["count"], 3)
+        route = chart + "/cardiologist-dossier/pdf?download=true"
+        self.assertEqual(self.client.get(route, headers=patient).status_code, 403)
+        self.assertEqual(self.client.get(route, headers=staff).status_code, 200)
+        # Turning off the exception must also block retries of earlier test packets.
+        strict = replace(settings, auth_required=True, unpaired_test_hospitals=())
+        with patch("app.routers.sensor.settings", strict):
+            retry = self.client.post("/sensor/uploads", headers=patient, content=packet)
+            self.assertEqual(retry.status_code, 403)
+            self.assertEqual(retry.json()["error"]["code"], "device_not_paired")
+        self.client.post(chart + "/consent", headers=staff,
+                         json={"consent_status": "granted", "expires_at": 1.0})
+        expired = self.client.post("/sensor/uploads", headers=patient, content=packet)
+        self.assertEqual(expired.status_code, 403)
+        self.assertEqual(expired.json()["error"]["code"], "consent_required")
+        held = self.client.post("/sensor/uploads/sync", headers=patient,
+                                files={"files": ("offline.bin", packet)}).json()["results"][0]
+        self.assertEqual(held["error"]["code"], "consent_required")
+
+    def test_unpaired_exception_respects_access_device_state_and_clinic(self):
+        admin, headers = self._admin()
+        hid = admin["user"]["memberships"][0]["hospital_id"]
+        other, outside = self._admin()
+        other_hid = other["user"]["memberships"][0]["hospital_id"]
+        self._enable_test_clinic(hid)
+
+        def chart(hospital, auth):
+            return self.client.post(f"/hospitals/{hospital}/patients", headers=auth,
+                                    json={"consent_status": "granted"}).json()["patient_id"]
+
+        pid, second, foreign = chart(hid, headers), chart(hid, headers), chart(other_hid, outside)
+        self.assertTrue(self.client.get(f"/patients/{foreign}", headers=outside)
+                        .json()["device_pairing_required"])
+        device = self.client.post(f"/hospitals/{hid}/devices", headers=headers, json={}).json()
+        did = device["device_id"]
+        packet = self._packet(pid, did)
+        capture = self.client.post("/sensor/observe", headers=headers, content=packet)
+        self.assertEqual(capture.status_code, 200, capture.text)
+        self.assertEqual(self.client.get(f"/devices/{did}", headers=headers).json()["status"],
+                         "unpaired")
+        self.assertEqual(self.client.get("/edge/status", headers={
+            "X-Device-Id": did, "X-Device-Credential": device["credential"]}).status_code, 401)
+        self.assertEqual(self.client.post("/sensor/uploads", content=packet).status_code, 401)
+        self.assertEqual(self.client.post("/sensor/uploads", headers=outside,
+                                          content=packet).status_code, 403)
+        wrong_id = self.client.post("/sensor/uploads", headers={
+            **headers, "X-Device-Id": str(uuid.uuid4())}, content=packet)
+        self.assertEqual(wrong_id.status_code, 422)
+        self.assertEqual(wrong_id.json()["error"]["code"], "device_mismatch")
+        forgery = self.client.post("/sensor/uploads", headers=outside, data={"hospital_id": hid},
+                                   files={"file": ("forged.bin", self._packet(foreign, str(uuid.uuid4())))})
+        self.assertEqual(forgery.status_code, 403)
+        self.assertEqual(forgery.json()["error"]["code"], "device_not_paired")
+        foreign_did = self.client.post(f"/hospitals/{other_hid}/devices", headers=outside,
+                                       json={}).json()["device_id"]
+        self.assertEqual(self.client.post("/sensor/uploads", headers=headers,
+                         content=self._packet(pid, foreign_did)).status_code, 403)
+        denied = self.client.post(f"/patients/{pid}/edge-sync", headers=headers,
+                                  files={"files": ("foreign.bin", self._packet(pid, foreign_did))})
+        self.assertEqual(denied.json()["results"][0]["error"]["code"], "device_not_paired")
+        for status in ("inactive", "maintenance"):
+            self.client.patch(f"/devices/{did}", headers=headers, json={"status": status})
+            self.assertEqual(self.client.post("/sensor/uploads", headers=headers,
+                                              content=packet).status_code, 403)
+        self.client.post(f"/devices/{did}/pair", headers=headers, json={"patient_id": second})
+        self.assertEqual(self.client.post("/sensor/uploads", headers=headers,
+                                          content=packet).status_code, 403)
+        self.client.post(f"/devices/{did}/revoke", headers=headers)
+        self.assertEqual(self.client.post("/sensor/uploads", headers=headers,
+                         content=self._packet(second, did)).status_code, 403)
 
     def test_offline_capture_reopen_lost_ack_and_exact_report(self):
         admin, headers = self._admin()

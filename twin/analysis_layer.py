@@ -35,10 +35,10 @@ from typing import Any, Dict, Optional
 
 import numpy as np
 
+from physiology.numerical_windkessel import is_plausible, simulate
 from twin.care import CHECK, RED_FLAGS, counselling
 from twin.state_schema import THETA_NAMES, State, iso_from_ts
 from twin.uncertainty import Z_90, interval_bounds
-from physiology.numerical_windkessel import is_plausible, simulate
 
 __all__ = [
     "build_report",
@@ -229,6 +229,7 @@ def _summary(state: State, theta: Dict[str, Any],
 
 def _clinician_summary(state, theta, pressure, dynamics, clinical):
     return {
+        "source": "deterministic_rules",
         "text": (
             f"Estimated BP {pressure['SBP']['value']:.0f}/{pressure['DBP']['value']:.0f} mmHg. "
             f"Estimated heart rate {theta['HR']['value']:.0f} bpm. "
@@ -252,8 +253,10 @@ def _patient_summary(state, theta, pressure, dynamics, clinical):
               if check else "This is an experimental estimate. It cannot tell you that you are safe.")
     return {
         "reading_level": "8th-grade", "bp_category": "Unconfirmed estimate",
+        "source": "deterministic_rules",
         "status_text": status + " " + CHECK,
         "guidance": counselling({}, hold=check),
-        "red_flags": [RED_FLAGS],
+        "safety_advice": RED_FLAGS,
+        "red_flags": [RED_FLAGS] if extreme else [],
         "has_emergency_alert": extreme,
     }

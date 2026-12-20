@@ -31,8 +31,12 @@ services:
         value: "true"
       - key: LLM_PROVIDER
         value: auto
+      - key: CARDIOSYNX_AI_NARRATIVES
+        value: "true"
       - key: GEMINI_MODEL
         value: gemini-4-hydrogen
+      - key: GEMINI_FALLBACK_MODEL
+        value: gemini-4-neon
       - key: GEMINI_API_KEY
         sync: false
       - key: GEMINI_THINKING_LEVEL

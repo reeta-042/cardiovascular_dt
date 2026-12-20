@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 import uuid
 from typing import Any, Dict, Optional
 
@@ -83,31 +84,30 @@ def _parse(data: bytes):
                          exc.details) from exc
 
 
-def _check_device(principal: Principal, packet, patient_id: str) -> None:
-    device_id = str(packet.metadata.device_id)
-    meta_device = packet.metadata.device_id
+def _check_device(principal: Principal, device_id: str, patient: PatientRow) -> str:
+    """Check the packet against the authorized chart, never a client-supplied clinic."""
+    allow_unpaired = (principal.is_user
+                      and not settings.device_pairing_required(patient.hospital_id))
     with session_scope() as session:
         row = session.get(DeviceRow, device_id)
-        if row is not None:
-            if (row.patient_id != patient_id or row.status != "active"
-                    or row.revoked_at is not None):
-                raise StageError("sensor", "device_not_paired",
-                                 "device is not paired to this patient", 403)
-            row.last_seen_at = __import__("time").time()
-            return
-    if settings.auth_required and not principal.is_dev:
-        raise StageError("sensor", "device_not_paired",
-                         "packet device is not registered", 403,
-                         {"device_id": str(meta_device)})
+        if row is None:
+            if allow_unpaired:
+                return "unpaired_test"
+            if principal.is_dev or (not settings.auth_required and not principal.is_user):
+                return "unregistered_dev"
+            raise StageError("sensor", "device_not_paired",
+                             "packet device is not registered", 403,
+                             {"device_id": device_id})
 
-
-def _patient_consent(patient_id: str) -> tuple[Optional[str], str, str]:
-    with session_scope() as session:
-        row = session.get(PatientRow, patient_id)
-        if row is None or row.deleted_at is not None:
-            raise StageError("patient", "patient_not_found",
-                             "patient not found", 404)
-        return row.hospital_id, row.consent_status, row.retention_policy
+        paired = row.patient_id == patient.patient_id and row.status == "active"
+        test_device = (allow_unpaired and row.patient_id is None
+                       and row.status in ("unpaired", "active"))
+        if (row.revoked_at is not None or row.hospital_id != patient.hospital_id
+                or not (paired or test_device)):
+            raise StageError("sensor", "device_not_paired",
+                             "device is not paired to this patient", 403)
+        row.last_seen_at = time.time()
+        return "paired" if paired else "unpaired_test"
 
 
 def _upload_response(row: Dict[str, Any],
@@ -126,6 +126,7 @@ def _upload_response(row: Dict[str, Any],
         "upload_id": row["upload_id"],
         "patient_id": row["patient_id"],
         "device_id": row.get("device_id"),
+        "device_pairing": result.get("device_pairing"),
         "status": row["status"],
         "duplicate": duplicate,
         "packet_id": result.get("packet_id") or "",
@@ -172,11 +173,14 @@ def _process_packet(data: bytes, meta: Dict[str, Any],
                          "packet device_id does not match request device_id",
                          422)
     patient = require_patient_access(principal, patient_id, scope="write")
-    _check_device(principal, packet, patient_id)
-    hospital_id, consent_status, retention_policy = _patient_consent(patient_id)
+    device_id = str(packet.metadata.device_id)
+    device_pairing = _check_device(principal, device_id, patient)
+    hospital_id = patient.hospital_id
+    consent_status = patient.consent_status
+    retention_policy = patient.retention_policy
 
     sha = packet_sha256(data)
-    if meta.get("offline") and (consent_status != "granted" or not has_active_consent(patient)):
+    if (meta.get("offline") or device_pairing == "unpaired_test") and not has_active_consent(patient):
         raise StageError("sensor", "consent_required", "Check current patient consent.", 403)
     idem = meta.get("idempotency_key")
     if idem:
@@ -198,7 +202,7 @@ def _process_packet(data: bytes, meta: Dict[str, Any],
     base = {
         "upload_id": upload_id,
         "patient_id": patient_id,
-        "device_id": str(packet.metadata.device_id),
+        "device_id": device_id,
         "hospital_id": hospital_id,
         "status": "received",
         "sequence": meta.get("sequence"),
@@ -211,6 +215,7 @@ def _process_packet(data: bytes, meta: Dict[str, Any],
         "ppg_count": packet.metadata.ppg_count,
         "consent_version": meta.get("consent_version"),
         "validation_result": {
+            "device_pairing": device_pairing,
             "packet_id": str(packet.metadata.packet_id),
             "packet_format": "cardiotwin-binary-sensor-packet",
             "channels": packet_meta["channel_layout"],
@@ -333,7 +338,7 @@ async def sync_uploads(request: Request,
             results.append({
                 "filename": getattr(file, "filename", None),
                 "status": "rejected",
-                "error": exc.to_dict(),
+                **exc.to_dict(),
             })
     return {"results": results, "count": len(results)}
 

@@ -160,89 +160,31 @@ def _ollama_status() -> dict:
 
 
 def _llm_api_status() -> dict:
-    """Hosted LLM API (Google Gemini Interactions API or OpenAI-compatible)."""
-    provider_pref = (
-        os.environ.get("LLM_PROVIDER") or settings.llm_provider or "auto"
-    ).strip().lower()
-    gemini_key = (
-        os.environ.get("GEMINI_API_KEY")
-        or os.environ.get("GOOGLE_API_KEY")
-        or settings.gemini_api_key
-    )
-    generic_key = (
-        os.environ.get("LLM_API_KEY")
-        or os.environ.get("GROQ_API_KEY")
-        or os.environ.get("QWEN_API_KEY")
-        or os.environ.get("OPENAI_API_KEY")
-        or settings.llm_api_key
-    )
-    model_env = (os.environ.get("LLM_API_MODEL") or "").strip()
-    use_gemini = (
-        provider_pref == "gemini"
-        or (
-            provider_pref == "auto"
-            and (
-                bool(gemini_key and str(gemini_key).strip())
-                or (
-                    bool(generic_key and str(generic_key).strip())
-                    and model_env.lower().startswith(("gemini-", "gemma-", "models/"))
-                )
-            )
-        )
-    )
-    raw_enabled = os.environ.get("LLM_API_ENABLED")
-    enabled = (
-        raw_enabled.strip().lower() in ("1", "true", "yes", "on")
-        if raw_enabled is not None else settings.llm_api_enabled
-    )
-    if use_gemini:
-        key = gemini_key or generic_key
-        configured = bool(key and str(key).strip())
-        gemini_model = (
-            os.environ.get("GEMINI_MODEL")
-            or (model_env if (provider_pref == "gemini" or model_env.lower().startswith(("gemini-", "gemma-", "models/"))) else None)
-            or settings.gemini_model
-        )
-        has_fallback = (
-            provider_pref == "auto"
-            and bool(generic_key and str(generic_key).strip())
-            and str(generic_key).strip() != str(key or "").strip()
-            and not model_env.lower().startswith(("gemini-", "gemma-", "models/"))
-        )
-        return {
-            "ok": True,
-            "provider": "gemini",
-            "store": False,
-            "sdk_installed": importlib.util.find_spec("google.genai") is not None,
-            "enabled": bool(enabled and configured),
-            "configured": configured,
-            "required": False,
-            "optional": True,
-            "model": gemini_model,
-            "fallback_provider": "openai_compatible" if has_fallback else None,
-            "fallback_model": (model_env or settings.llm_api_model) if has_fallback else None,
-            "note": (
-                "gemini primary with openai_compatible fallback"
-                if (enabled and configured and has_fallback)
-                else ("active when Ollama is disabled"
-                      if (enabled and configured) else "deterministic fallback active")
-            ),
-        }
-    configured = bool(generic_key and str(generic_key).strip())
-    return {
-        "ok": True,
-        "provider": "openai_compatible" if configured else "none",
-        "enabled": bool(enabled and configured),
-        "configured": configured,
-        "required": False,
-        "optional": True,
-        "model": model_env or settings.llm_api_model,
-        "base_url": (os.environ.get("LLM_API_URL") or settings.llm_api_url).rstrip("/"),
-        "note": (
-            "active when Ollama is disabled"
-            if (enabled and configured) else "deterministic fallback active"
-        ),
+    """Configuration only. Readiness never calls a paid provider."""
+    from deployment.hosted import enabled, hosted_models
+
+    chain = hosted_models()
+    active = bool(chain) and enabled("LLM_API_ENABLED", settings.llm_api_enabled)
+    primary = chain[0] if chain else None
+    backup = chain[1] if len(chain) > 1 else None
+    result = {
+        "ok": True, "required": False, "optional": True,
+        "provider": primary.provider if primary else "none",
+        "model": primary.model if primary else None,
+        "enabled": active, "configured": bool(chain),
+        "fallback_provider": backup.provider if backup else None,
+        "fallback_model": backup.model if backup else None,
+        "route": [{"provider": m.provider, "model": m.model} for m in chain],
+        "narratives_enabled": active and enabled("CARDIOSYNX_AI_NARRATIVES", True),
+        "note": "Configuration only. Provider access has not been probed.",
     }
+    if primary and primary.provider == "gemini":
+        try:
+            installed = importlib.util.find_spec("google.genai") is not None
+        except (ImportError, ValueError):
+            installed = False
+        result.update(store=False, sdk_installed=installed)
+    return result
 
 
 def _notifications_status() -> dict:

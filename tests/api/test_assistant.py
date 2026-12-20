@@ -111,11 +111,20 @@ class AssistantApiTests(unittest.TestCase):
         self.assertEqual(chart.status_code, 200, chart.text)
         self.assertEqual(len(chart.json()["series"]), 2)
         self.assertTrue(chart.json()["hypothetical"])
+        meta = chart.json()["metadata"]
+        self.assertEqual(meta["simulation_mode"], "inverse_target")
+        self.assertEqual(meta["baseline"]["pressures"], body["baseline"]["pressures"])
+        self.assertEqual(meta["baseline_timestamp"], body["baseline_timestamp"])
+        for axis in ("x", "y"):
+            samples = [v for series in chart.json()["series"] for v in series[axis]]
+            self.assertEqual(meta["shared_domain"][axis], [min(samples), max(samples)])
 
         baseline = self.client.get(
             f"/patients/{patient_id}/charts/baseline", headers=headers)
         self.assertEqual(baseline.status_code, 200, baseline.text)
         self.assertFalse(baseline.json()["hypothetical"])
+        self.assertIsNone(baseline.json()["metadata"]["simulation_mode"])
+        self.assertEqual(baseline.json()["metadata"]["baseline"], meta["baseline"])
 
         deleted = self.client.delete(
             f"/patients/{patient_id}/what-if/{scenario_id}", headers=headers)
