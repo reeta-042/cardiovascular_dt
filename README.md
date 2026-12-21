@@ -201,7 +201,62 @@ uvicorn app.main:app --host 127.0.0.1 --port 8000 --workers 1
 
 Open **`http://127.0.0.1:8000/docs`** for the interactive OpenAPI Swagger UI (or visit the live deployment at **[https://cardiovascular-dt.onrender.com/docs](https://cardiovascular-dt.onrender.com/docs)**).
 
-### Testing wearable capture and clinician triage
+### One-wearable demo with patient pairing
+
+Keep authentication on and leave `CARDIOTWIN_UNPAIRED_TEST_HOSPITALS` empty.
+The hospital registers the kit once. A linked patient can then select it and
+connect without asking a clinician to assign each reading.
+
+1. A clinician or hospital admin sends `POST /hospitals/{hospital_id}/devices`
+   with the wearable's UUID as `device_id` and a short label. Omit `patient_id`.
+   Replace the example UUID with the value observed on the kit.
+
+   ```json
+   {
+     "device_id": "8ec90001-f315-4f60-9fb8-838830daea50",
+     "label": "Demo kit 01"
+   }
+   ```
+
+   The API returns 201 with the same UUID in lowercase and status `unpaired`.
+   Model, firmware and serial metadata are optional. For older clients that
+   omit `device_id`, the server still generates a UUID once at registration.
+   A duplicate UUID returns 409 and leaves the original record intact.
+   Keep the one-time credential private. Only direct edge clients need it.
+   Phone uploads use the signed-in user's token.
+
+2. The patient joins the hospital through `POST /users/link-hospital` once.
+   Use the returned chart's `patient_id`. Check `GET /patients/{patient_id}/devices`
+   for an existing active assignment. Show free kits from
+   `GET /patients/{patient_id}/devices/available` under **Available devices**.
+   This is the hospital inventory available to that patient. Bluetooth discovery
+   on the phone determines which kits are nearby.
+3. On **Connect**, enable Bluetooth, connect to the selected kit and check the
+   discovered UUID against the selected `device_id`. On a match, send
+   `POST /patients/{patient_id}/devices/{device_id}/pair` with the patient's
+   token and no body. Wait for 200 and status `active` before recording.
+   Repeating this request for the same pairing is safe. On 409, refresh both
+   lists. Another patient may have taken the kit. On a UUID mismatch, disconnect.
+4. Live view uses `/ws/telemetry/{patient_id}`. Saving a reading requires
+   `POST /sensor/uploads` with the same `device_id` and `patient_id` in the
+   CTB1 packet and multipart fields. Check for `device_pairing: "paired"`
+   and `status: "processed"`. The doctor can open
+   `GET /sensor/uploads/{upload_id}/report` and refresh triage.
+5. A Bluetooth disconnect leaves the chart assignment intact. To change
+   patients, stop the stream, finish syncing and send
+   `POST /patients/{patient_id}/devices/{device_id}/unpair` with no body.
+   The kit becomes available again. The previous patient's history stays with
+   their chart. Staff can still manage assignments through
+   `POST /devices/{device_id}/pair` and `POST /devices/{device_id}/unpair`.
+
+**Scope of the demo.** A [Bluetooth service UUID](https://www.bluetooth.com/wp-content/uploads/Files/Specification/HTML/Core-60/out/en/host/generic-attribute-profile--gatt-.html)
+identifies a service. Using it as the device ID works for a single demo unit.
+Two units advertising the same service UUID cannot be distinguished this way.
+Use a unique, stable UUID per physical unit before adding a second kit.
+The backend verifies the account and chart assignment. Only the phone can
+check the Bluetooth connection. A public UUID alone cannot prove possession.
+
+### Optional unpaired synthetic testing and clinician triage
 
 For synthetic test clinics, set `CARDIOTWIN_UNPAIRED_TEST_HOSPITALS` to a
 comma-separated list of hospital UUIDs in the **API environment**. Restart
@@ -245,33 +300,6 @@ active patient consent.
 Revoked, inactive, maintenance, cross-clinic and differently assigned
 devices remain blocked. Finish syncing test captures before removing the
 test clinic from the setting.
-
-### Registering a wearable for the paired workflow
-
-Use an authorized clinician or hospital admin account. The hardware team
-supplies an asset label, serial number, model and firmware version. For
-example, register a new kit once with `POST /hospitals/{hospital_id}/devices`.
-
-```json
-{
-  "label": "Demo kit 02",
-  "model": "CT-1",
-  "firmware": "1.0.0",
-  "metadata": {"serial": "DEMO-002"}
-}
-```
-
-The server generates the device UUID. Store the mapping to the physical kit.
-Use the UUID in a device label or QR code and match it against the wearable
-identity in the app. A serial label alone does not bind a Bluetooth connection.
-Keep the one-time device credential private. Only direct device-authenticated
-edge calls use it. The phone upload uses the signed-in user's session.
-
-Select the patient in the clinic app and send the chart's `patient_id` to
-`POST /devices/{device_id}/pair`. Supplying `patient_id` on initial registration
-also pairs in one step. Refresh `GET /patients/{patient_id}/devices` on the
-patient phone. Check for an active, unrevoked match before recording.
-Keep patient information off device labels and out of device metadata.
 
 ### Confirming the chart and handover
 

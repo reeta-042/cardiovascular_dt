@@ -7,8 +7,10 @@ import tempfile
 import time
 import unittest
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from pathlib import Path
+from threading import Barrier
 from unittest.mock import Mock, patch
 
 import httpx
@@ -61,6 +63,160 @@ class DeviceApiTests(unittest.TestCase):
             ecg, ppg, packet_id=str(uuid.uuid4()), patient_id=patient_id,
             device_id=device_id, capture_start_us=captured_us,
             sample_rate_hz=125)
+
+    def _link_patient(self, hospital_id, staff):
+        link = self.client.post(f"/hospitals/{hospital_id}/link-codes", headers=staff,
+                                json={"max_uses": 1, "ttl_days": 1}).json()
+        login = self.client.post("/auth/register", json={
+            "email": f"demo-{uuid.uuid4().hex}@example.com",
+            "password": "StrongPass1", "account_type": "patient"}).json()
+        auth = {"Authorization": f"Bearer {login['access_token']}"}
+        linked = self.client.post("/users/link-hospital", headers=auth, json={"code": link["code"]})
+        self.assertEqual(linked.status_code, 200)
+        return linked.json()["patient_id"], auth
+
+    def test_patient_claim_record_release_and_reuse(self):
+        admin, staff = self._admin()
+        hid = admin["user"]["memberships"][0]["hospital_id"]
+        inventory = f"/hospitals/{hid}/devices"
+        kit = self.client.post(inventory, headers=staff, json={
+            "label": "Demo 01", "model": "CT-1", "metadata": {"serial": "PRIVATE"}})
+        self.assertEqual(kit.status_code, 201)
+        did = kit.json()["device_id"]
+        self.assertEqual(uuid.UUID(did).version, 4)
+        self.assertEqual(kit.json()["status"], "unpaired")
+        p1, a = self._link_patient(hid, staff)
+        p2, b = self._link_patient(hid, staff)
+        devices = f"/patients/{p1}/devices"
+        other = f"/patients/{p2}/devices"
+        pair = f"{devices}/{did}/pair"
+        unpair = f"{devices}/{did}/unpair"
+        self.assertEqual(self.client.get(devices, headers=a).json(), [])
+        self.assertEqual(self.client.get(devices + "/available", headers=a).json(), [
+            {"device_id": did, "label": "Demo 01", "model": "CT-1"}])
+        self.assertEqual(self.client.post(pair, headers=b).status_code, 403)
+        self.assertEqual(self.client.post(pair, headers=staff).status_code, 403)
+        first = self.client.post(pair, headers=a)
+        self.assertEqual(first.status_code, 200, first.text)
+        self.assertEqual(first.json()["patient_id"], p1)
+        self.assertNotIn("PRIVATE", first.text)
+        self.assertNotIn("credential", first.json())
+        self.assertNotIn("PRIVATE", self.client.get(devices, headers=a).text)
+        self.assertIn("PRIVATE", self.client.get(inventory, headers=staff).text)
+        self.assertEqual(self.client.post(pair, headers=a).json()["paired_at"], first.json()["paired_at"])
+        self.assertEqual(self.client.get(devices, headers=a).json()[0]["status"], "active")
+        self.assertEqual(self.client.get(other + "/available", headers=b).json(), [])
+        for path in (inventory, f"/devices/{did}", devices, devices + "/available"):
+            self.assertEqual(self.client.get(path, headers=b).status_code, 403)
+        for action in ("pair", "unpair"):
+            conflict = self.client.post(f"{other}/{did}/{action}", headers=b)
+            self.assertEqual(conflict.status_code, 409)
+            self.assertNotIn(p1, conflict.text)
+            self.assertEqual(self.client.post(f"/devices/{did}/{action}", headers=b,
+                                              json={"patient_id": p2}).status_code, 403)
+        packet = self._packet(p1, did, captured_us=int(time.time() - 60) * 1_000_000)
+        upload = self.client.post("/sensor/uploads", headers=a, content=packet)
+        self.assertEqual(upload.status_code, 202, upload.text)
+        self.assertEqual(upload.json()["status"], "processed")
+        self.assertEqual(upload.json()["device_pairing"], "paired")
+        self.assertEqual(self.client.post(unpair, headers=a).status_code, 200)
+        self.assertEqual(self.client.get(devices, headers=a).json(), [])
+        self.assertEqual(self.client.get(other + "/available", headers=b).json()[0]["device_id"], did)
+        reassigned = self.client.post(f"{other}/{did}/pair", headers=b).json()
+        self.assertEqual(reassigned["patient_id"], p2)
+        self.assertIsNone(reassigned["last_seen_at"])
+        self.assertEqual(self.client.post(unpair, headers=a).status_code, 409)
+        self.assertEqual(self.client.post("/sensor/uploads", headers=a, content=packet).status_code, 403)
+
+    def test_hardware_uuid_is_used_for_registration_pairing_and_recording(self):
+        admin, staff = self._admin()
+        hid = admin["user"]["memberships"][0]["hospital_id"]
+        inventory = f"/hospitals/{hid}/devices"
+        pid, auth = self._link_patient(hid, staff)
+        devices = f"/patients/{pid}/devices"
+        did = str(uuid.uuid4())
+        body = {"device_id": did.upper(), "label": "Demo", "metadata": {"serial": "private"}}
+        self.assertEqual(self.client.post(inventory, headers=auth, json=body).status_code, 403)
+        response = self.client.post(inventory, headers=staff, json=body)
+        self.assertEqual(response.status_code, 201, response.text)
+        self.assertEqual(response.json()["device_id"], did)
+        free = self.client.get(devices + "/available", headers=auth).json()
+        self.assertEqual(free, [{"device_id": did, "label": "Demo", "model": None}])
+        paired = self.client.post(f"{devices}/{did.upper()}/pair", headers=auth)
+        self.assertEqual(paired.json()["device_id"], did)
+        other, other_staff = self._admin()
+        other_hid = other["user"]["memberships"][0]["hospital_id"]
+        for path, headers in ((inventory, staff), (f"/hospitals/{other_hid}/devices", other_staff)):
+            replay = self.client.post(path, headers=headers, json={"device_id": did})
+            self.assertEqual(replay.status_code, 409, replay.text)
+            self.assertEqual(replay.json()["error"]["code"], "device_already_registered")
+            self.assertNotIn(pid, replay.text)
+            self.assertNotIn(response.json()["credential"], replay.text)
+        self.assertEqual(self.client.get(f"/devices/{did}", headers=staff).json()["patient_id"], pid)
+        capture = self._packet(pid, did, captured_us=int(time.time() - 60) * 1_000_000)
+        upload = self.client.post("/sensor/uploads", headers=auth,
+                                  data={"device_id": did.upper(), "patient_id": pid},
+                                  files={"file": ("capture.bin", capture)})
+        self.assertEqual(upload.status_code, 202, upload.text)
+        self.assertEqual(upload.json()["device_pairing"], "paired")
+        self.assertEqual(upload.json()["device_id"], did)
+        report = f"/sensor/uploads/{upload.json()['upload_id']}/report"
+        self.assertEqual(self.client.get(report, headers=staff).status_code, 200)
+        for invalid in (str(uuid.UUID(int=0)), "not-a-uuid", ""):
+            self.assertEqual(self.client.post(inventory, headers=staff, json={"device_id": invalid}).status_code, 422)
+
+    def test_simultaneous_patient_claims_have_one_winner(self):
+        admin, staff = self._admin()
+        hid = admin["user"]["memberships"][0]["hospital_id"]
+        kit = self.client.post(f"/hospitals/{hid}/devices", headers=staff, json={"label": "Only kit"}).json()
+        did = kit["device_id"]
+        patients = [self._link_patient(hid, staff) for _ in range(2)]
+        ready = Barrier(2, timeout=10)
+
+        def claim(patient):
+            pid, headers = patient
+            ready.wait()
+            return self.client.post(f"/patients/{pid}/devices/{did}/pair", headers=headers)
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            responses = list(pool.map(claim, patients))
+        self.assertEqual(sorted(r.status_code for r in responses), [200, 409])
+        winner = next(r.json()["patient_id"] for r in responses if r.status_code == 200)
+        self.assertEqual(self.client.get(f"/devices/{did}", headers=staff).json()["patient_id"], winner)
+
+    def test_patient_pairing_scoped_to_operational_kits_and_active_consent(self):
+        admin, staff = self._admin()
+        hid = admin["user"]["memberships"][0]["hospital_id"]
+        p1, auth = self._link_patient(hid, staff)
+        other, other_staff = self._admin()
+        foreign = other["user"]["memberships"][0]["hospital_id"]
+        devices = f"/patients/{p1}/devices"
+
+        def create(hospital, user):
+            return self.client.post(f"/hospitals/{hospital}/devices", headers=user,
+                                    json={}).json()["device_id"]
+
+        excluded = [create(foreign, other_staff)]
+        for status in ("maintenance", "inactive", "revoked"):
+            did = create(hid, staff)
+            if status == "revoked":
+                self.client.post(f"/devices/{did}/revoke", headers=staff)
+            else:
+                self.client.patch(f"/devices/{did}", headers=staff, json={"status": status})
+            excluded.append(did)
+        self.assertEqual(self.client.get(devices + "/available", headers=auth).json(), [])
+        for did in excluded:
+            self.assertEqual(self.client.post(f"{devices}/{did}/pair", headers=auth).status_code, 409)
+        did = create(hid, staff)
+        self.assertEqual(self.client.post(f"{devices}/{did}/pair", headers=auth).status_code, 200)
+        self.client.post(f"/patients/{p1}/consent", headers=staff,
+                         json={"consent_status": "granted", "expires_at": 1.0})
+        expired = self.client.post("/sensor/uploads", headers=auth, content=self._packet(p1, did))
+        self.assertEqual(expired.status_code, 403)
+        self.assertEqual(expired.json()["error"]["code"], "consent_required")
+        self.assertEqual(self.client.post(f"{devices}/{did}/unpair", headers=auth).status_code, 200)
+        self.assertEqual(self.client.post(f"{devices}/{did}/pair", headers=auth).json()["error"]["code"],
+                         "consent_required")
 
     def test_unpaired_test_clinic_patient_to_doctor(self):
         admin, staff = self._admin()

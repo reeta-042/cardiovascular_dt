@@ -3,14 +3,17 @@
 from __future__ import annotations
 
 import hashlib
+from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, Request
 
 from app.device_models import (
+    AvailableDevice,
     DevicePair,
     DeviceRegister,
     DeviceResponse,
     DeviceUpdate,
+    RegisteredDevice,
 )
 from app.errors import StageError
 from app.routers.sensor import _process_packet
@@ -32,9 +35,10 @@ def list_devices(hospital_id: str,
                                 offset=offset)
 
 
-@router.post("/hospitals/{hospital_id}/devices", status_code=201)
+@router.post("/hospitals/{hospital_id}/devices", status_code=201, response_model=RegisteredDevice)
 def register_device(hospital_id: str, payload: DeviceRegister,
                     principal: Principal = Depends(get_principal)):
+    """Register the wearable once. Omit patient_id to offer it to linked patients."""
     return devices.register_device(
         principal, hospital_id, **payload.model_dump())
 
@@ -74,6 +78,26 @@ def revoke_device(device_id: str,
 def unpair_device(device_id: str,
                   principal: Principal = Depends(get_principal)):
     return devices.unpair_device(principal, device_id)
+
+
+@router.get("/patients/{patient_id}/devices/available", response_model=list[AvailableDevice])
+def available_devices(patient_id: str, limit: int = Query(default=50, ge=1, le=200),
+                      offset: int = Query(default=0, ge=0),
+                      principal: Principal = Depends(get_principal)):
+    """List free kits at the patient's linked hospital, independent of Bluetooth range."""
+    return devices.available_devices(principal, patient_id, limit=limit, offset=offset)
+
+
+@router.post("/patients/{patient_id}/devices/{device_id}/pair", response_model=DeviceResponse)
+def patient_pair(patient_id: str, device_id: UUID, principal: Principal = Depends(get_principal)):
+    """Reserve the selected wearable for the signed-in patient. Refresh on 409."""
+    return devices.patient_pairing(principal, patient_id, str(device_id), release=False)
+
+
+@router.post("/patients/{patient_id}/devices/{device_id}/unpair", response_model=AvailableDevice)
+def patient_unpair(patient_id: str, device_id: UUID, principal: Principal = Depends(get_principal)):
+    """Release the patient's current wearable after the last recording has synced."""
+    return devices.patient_pairing(principal, patient_id, str(device_id), release=True)
 
 
 @router.get("/patients/{patient_id}/devices",
