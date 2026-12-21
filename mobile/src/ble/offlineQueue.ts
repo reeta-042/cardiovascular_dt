@@ -186,10 +186,26 @@ export async function syncQueuedCaptures(patientId?: string): Promise<SyncOutcom
     details = await syncPacketFiles(
       captures.map((entry) => ({ uri: entry.uri, name: entry.filename, type: 'application/octet-stream' })),
     );
-  } catch (error) {
-    const message = error instanceof Error ? error.message : 'Sync failed.';
-    await Promise.all(captures.map((entry) => markEntry(entry.id, message)));
-    return { uploaded: 0, failed: captures.length, message, details: null };
+  } catch {
+    let uploaded = 0;
+    let failed = 0;
+    const results: BatchSyncResult['results'] = [];
+    for (const entry of captures) {
+      try {
+        const upload = await uploadQueuedCapture(entry, true);
+        uploaded += 1;
+        results.push({ filename: entry.filename, status: 'accepted', duplicate: upload.duplicate, upload });
+      } catch (err) {
+        failed += 1;
+        const msg = err instanceof Error ? err.message : 'Upload failed.';
+        results.push({ filename: entry.filename, status: 'rejected', error: { message: msg } });
+      }
+    }
+    const message =
+      failed === 0
+        ? uploaded + (uploaded === 1 ? ' capture uploaded.' : ' captures uploaded.')
+        : uploaded + ' uploaded, ' + failed + ' need attention.';
+    return { uploaded, failed, message, details: { results, count: results.length } };
   }
   let uploaded = 0;
   let failed = 0;

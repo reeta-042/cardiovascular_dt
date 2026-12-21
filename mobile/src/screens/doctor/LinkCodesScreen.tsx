@@ -13,7 +13,7 @@ import type { ToolsStackParamList } from '../../navigation/types';
 
 type Props = NativeStackScreenProps<ToolsStackParamList, 'LinkCodes'>;
 
-export function LinkCodesScreen(_props: Props) {
+export function LinkCodesScreen({ navigation }: Props) {
   const user = useAuthStore((s) => s.user);
   const activeHospitalId = useAuthStore((s) => s.activeHospitalId);
   const queryClient = useQueryClient();
@@ -58,10 +58,28 @@ export function LinkCodesScreen(_props: Props) {
 
   return (
     <Screen refreshing={query.isFetching} onRefresh={() => query.refetch()}>
+      <View style={{ flexDirection: 'row', gap: spacing.sm, marginBottom: spacing.md }}>
+        <Button
+          label="Manage devices"
+          size="sm"
+          fullWidth={false}
+          style={{ flex: 1 }}
+          onPress={() => navigation.navigate('DevicesAdmin')}
+        />
+        <Button
+          label="Hospital settings"
+          variant="secondary"
+          size="sm"
+          fullWidth={false}
+          style={{ flex: 1 }}
+          onPress={() => navigation.navigate('HospitalManagement')}
+        />
+      </View>
+
       <Card>
         <AppText variant="h3">Create a hospital link code</AppText>
         <AppText variant="small" color={colors.muted} style={{ marginTop: 4, marginBottom: spacing.md }}>
-          Patients scan the QR payload or type the CT-XXXXXX code in their onboarding screen.
+          Patients scan the QR code or type the CT-XXXXXX code when joining the clinic.
         </AppText>
         <View style={{ flexDirection: 'row', gap: spacing.sm }}>
           <TextField label="Max uses" value={maxUses} onChangeText={setMaxUses} keyboardType="number-pad" containerStyle={{ flex: 1 }} />

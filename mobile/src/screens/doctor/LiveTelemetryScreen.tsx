@@ -158,23 +158,23 @@ export function LiveTelemetryScreen({ route }: Props) {
         ) : null}
       </View>
 
-      <SectionHeader kicker="Signal 1" title="Heart signal" subtitle="Live from the patient app" />
+      <SectionHeader kicker="Signal 1" title="ECG · Heart signal" subtitle="Live from the patient app" />
       <Card>
         <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 4 }}>
-          <View style={{ width: 16, height: 2, borderRadius: 1, backgroundColor: colors.success, marginRight: 6 }} />
+          <View style={{ width: 16, height: 2, borderRadius: 1, backgroundColor: colors.primary, marginRight: 6 }} />
           <AppText variant="micro" color={colors.muted}>
-            Heart · {ecg.length ? 'live' : 'waiting for the patient'}
+            ECG · {ecg.length ? 'live' : 'waiting for the patient'}
           </AppText>
         </View>
-        <WaveformChart x={x} y={ecg} height={160} color={colors.success} />
+        <WaveformChart x={x} y={ecg} height={160} color={colors.primary} />
       </Card>
 
-      <SectionHeader kicker="Signal 2" title="Pulse wave" subtitle="Live from the patient app" />
+      <SectionHeader kicker="Signal 2" title="PPG · Pulse wave" subtitle="Live from the patient app" />
       <Card>
         <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 4 }}>
           <View style={{ width: 16, height: 2, borderRadius: 1, backgroundColor: colors.accent, marginRight: 6 }} />
           <AppText variant="micro" color={colors.muted}>
-            Pulse · {ppg.length ? 'live' : 'waiting for the patient'}
+            PPG · {ppg.length ? 'live' : 'waiting for the patient'}
           </AppText>
         </View>
         <WaveformChart x={ppg.map((_, index) => index)} y={ppg} height={160} color={colors.accent} />

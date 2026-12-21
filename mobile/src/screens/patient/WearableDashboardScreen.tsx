@@ -1,8 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { Alert, View } from 'react-native';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
-import { listPatientDevices } from '../../api/devices';
+import { listAvailableDevices, listPatientDevices, patientPairDevice, patientUnpairDevice } from '../../api/devices';
 import { listSensorUploads } from '../../api/patients';
 import { useAuthStore } from '../../store/authStore';
 import { bleController } from '../../ble/bleController';
@@ -39,13 +39,43 @@ export function WearableDashboardScreen({ navigation }: Props) {
     queryFn: () => listPatientDevices(patientId as string),
     enabled: !!patientId,
   });
+  const availableQuery = useQuery({
+    queryKey: ['available-devices', patientId],
+    queryFn: () => listAvailableDevices(patientId as string),
+    enabled: !!patientId,
+  });
   const uploadsQuery = useQuery({
     queryKey: ['sensor-uploads', patientId],
     queryFn: () => listSensorUploads(patientId as string, 5),
     enabled: !!patientId,
   });
 
+  const pairMutation = useMutation({
+    mutationFn: (deviceId: string) => patientPairDevice(patientId as string, deviceId),
+    onSuccess: async () => {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['patient-devices', patientId] }),
+        queryClient.invalidateQueries({ queryKey: ['available-devices', patientId] }),
+      ]);
+      Alert.alert('Wearable paired', 'This wearable is now linked to your record.');
+    },
+    onError: (err) => Alert.alert('Could not pair', err instanceof Error ? err.message : 'Try again.'),
+  });
+
+  const unpairMutation = useMutation({
+    mutationFn: (deviceId: string) => patientUnpairDevice(patientId as string, deviceId),
+    onSuccess: async () => {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['patient-devices', patientId] }),
+        queryClient.invalidateQueries({ queryKey: ['available-devices', patientId] }),
+      ]);
+      Alert.alert('Wearable released', 'Another patient at your clinic can now pair with this wearable.');
+    },
+    onError: (err) => Alert.alert('Could not release', err instanceof Error ? err.message : 'Try again.'),
+  });
+
   const devices = (devicesQuery.data || []).filter((device) => device.status === 'active' && !device.revoked_at);
+  const availableDevices = availableQuery.data || [];
   const uploads = uploadsQuery.data?.uploads || [];
   const matchedByRadio = connected?.deviceUuid
     ? devices.find((device) => device.device_id.toLowerCase() === connected.deviceUuid?.toLowerCase())
@@ -107,7 +137,7 @@ export function WearableDashboardScreen({ navigation }: Props) {
   const seconds = Math.floor(capture.seconds);
 
   return (
-    <Screen refreshing={devicesQuery.isFetching} onRefresh={() => { void devicesQuery.refetch(); void uploadsQuery.refetch(); void bleController.refreshQueue(); }}>
+    <Screen refreshing={devicesQuery.isFetching || availableQuery.isFetching} onRefresh={() => { void devicesQuery.refetch(); void availableQuery.refetch(); void uploadsQuery.refetch(); void bleController.refreshQueue(); }}>
       <ScreenIntro
         kicker="Wearable"
         title="Record a reading"
@@ -230,7 +260,56 @@ export function WearableDashboardScreen({ navigation }: Props) {
             While live view is on, your care team can watch this signal. It is shown live and not stored.
           </AppText>
         ) : null}
+        {selectedDevice && !capture.active ? (
+          <Button
+            label="Release wearable"
+            variant="ghost"
+            onDark
+            size="sm"
+            loading={unpairMutation.isPending}
+            onPress={() => unpairMutation.mutate(selectedDevice.device_id)}
+            style={{ marginTop: spacing.xs }}
+          />
+        ) : null}
       </View>
+
+      {availableDevices.length > 0 ? (
+        <Card>
+          <AppText variant="h3">Available clinic wearables</AppText>
+          <AppText variant="small" color={colors.muted} style={{ marginTop: 4, marginBottom: spacing.sm }}>
+            Registered by your clinic and ready to pair with your record.
+          </AppText>
+          {availableDevices.map((avail) => (
+            <View
+              key={avail.device_id}
+              style={{
+                flexDirection: 'row',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                paddingVertical: spacing.sm,
+                borderTopWidth: 1,
+                borderTopColor: colors.line,
+              }}
+            >
+              <View style={{ flex: 1, paddingRight: spacing.sm }}>
+                <AppText variant="bodyStrong">{avail.label || avail.model || 'CardioSynX wearable'}</AppText>
+                {avail.model ? (
+                  <AppText variant="micro" color={colors.muted}>
+                    {avail.model}
+                  </AppText>
+                ) : null}
+              </View>
+              <Button
+                label="Pair to record"
+                size="sm"
+                fullWidth={false}
+                loading={pairMutation.isPending && pairMutation.variables === avail.device_id}
+                onPress={() => pairMutation.mutate(avail.device_id)}
+              />
+            </View>
+          ))}
+        </Card>
+      ) : null}
 
       {capture.active ? (
         <Card tone="accent">
@@ -274,8 +353,8 @@ export function WearableDashboardScreen({ navigation }: Props) {
         </View>
         <LiveWaveform ecg={liveEcg} ppg={livePpg} active={signalActive} height={180} />
         <View style={{ flexDirection: 'row', justifyContent: 'space-between', paddingHorizontal: spacing.xs, marginTop: spacing.sm }}>
-          <AppText variant="micro" color={colors.primary}>Heart signal</AppText>
-          <AppText variant="micro" color={colors.accent}>Pulse wave</AppText>
+          <AppText variant="micro" color={colors.primary}>ECG · Heart signal</AppText>
+          <AppText variant="micro" color={colors.accent}>PPG · Pulse wave</AppText>
         </View>
       </Card>
 

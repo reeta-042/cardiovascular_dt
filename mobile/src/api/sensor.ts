@@ -1,3 +1,4 @@
+import { File } from 'expo-file-system';
 import { request } from './client';
 
 export interface SensorUploadResult {
@@ -57,33 +58,23 @@ export interface BatchSyncResult {
   count: number;
 }
 
-function packetBlob(file: PacketFile): Blob {
-  return {
-    uri: file.uri,
-    name: file.name,
-    type: file.type || 'application/octet-stream',
-  } as unknown as Blob;
-}
-
-/** Uploads one finished binary capture as multipart form data. */
-export function uploadPacket(file: PacketFile, meta: PacketUploadMeta): Promise<SensorUploadResult> {
-  const form = new FormData();
-  form.append('file', packetBlob(file));
-  form.append('patient_id', meta.patientId);
-  form.append('device_id', meta.deviceId);
-  form.append('idempotency_key', meta.idempotencyKey);
-  if (meta.sequence !== undefined) form.append('sequence', String(meta.sequence));
+/** Uploads one finished binary capture as raw application/octet-stream bytes. */
+export async function uploadPacket(file: PacketFile, meta: PacketUploadMeta): Promise<SensorUploadResult> {
+  const bytes = await new File(file.uri).bytes();
   const headers: Record<string, string> = {
+    'Content-Type': 'application/octet-stream',
+    'X-Patient-Id': meta.patientId,
+    'X-Device-Id': meta.deviceId,
     'Idempotency-Key': meta.idempotencyKey,
   };
   if (meta.offline) headers['X-Offline-Capture'] = '1';
-  return request('/sensor/uploads', { method: 'POST', formData: form, headers, timeoutMs: 60000 });
+  return request('/sensor/uploads', { method: 'POST', rawBody: bytes, headers, timeoutMs: 60000 });
 }
 
 /** Sends several queued captures together; the server reports each result. */
 export function syncPacketFiles(files: PacketFile[]): Promise<BatchSyncResult> {
   const form = new FormData();
-  files.forEach((file) => form.append('files', packetBlob(file)));
+  files.forEach((file) => form.append('files', new File(file.uri) as unknown as Blob));
   return request('/sensor/uploads/sync', { method: 'POST', formData: form, timeoutMs: 120000 });
 }
 

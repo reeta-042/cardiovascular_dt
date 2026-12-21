@@ -2,14 +2,16 @@ import React, { useState } from 'react';
 import { View } from 'react-native';
 import Svg, { Defs, Line, LinearGradient, Path, Stop } from 'react-native-svg';
 import { colors } from '../theme';
+import { AppText } from './ui';
 
 function tracePath(values: number[], width: number, top: number, height: number): string {
-  if (values.length < 2 || width <= 0) return '';
+  const finite = values.filter(Number.isFinite);
+  if (finite.length < 2 || width <= 0) return '';
   const limit = 240;
-  const stride = Math.max(1, Math.floor(values.length / limit));
+  const stride = Math.max(1, Math.floor(finite.length / limit));
   const sampled: number[] = [];
-  for (let i = 0; i < values.length; i += stride) sampled.push(values[i]);
-  if (sampled.length < 2) sampled.push(values[values.length - 1]);
+  for (let i = 0; i < finite.length; i += stride) sampled.push(finite[i]);
+  if (sampled.length < 2) sampled.push(finite[finite.length - 1]);
   let min = Infinity;
   let max = -Infinity;
   for (const value of sampled) {
@@ -18,7 +20,7 @@ function tracePath(values: number[], width: number, top: number, height: number)
   }
   const range = max - min || 1;
   const mid = top + height / 2;
-  const scale = (height * 0.46) / range;
+  const scale = (height * 0.42) / range;
   let path = '';
   for (let i = 0; i < sampled.length; i += 1) {
     const x = (i / (sampled.length - 1)) * width;
@@ -73,6 +75,18 @@ export function LiveWaveform({
           {active && ppgPath ? <Path d={ppgPath} stroke="url(#ctPpg)" strokeWidth={1.5} fill="none" strokeLinecap="round" strokeLinejoin="round" /> : null}
         </Svg>
       ) : null}
+      <View pointerEvents="none" style={{ position: 'absolute', top: 8, left: 12, flexDirection: 'row', alignItems: 'center' }}>
+        <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: colors.primary, marginRight: 5 }} />
+        <AppText variant="micro" color="rgba(244,239,230,0.72)">
+          ECG (red)
+        </AppText>
+      </View>
+      <View pointerEvents="none" style={{ position: 'absolute', top: bottomTop, left: 12, flexDirection: 'row', alignItems: 'center' }}>
+        <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: '#6FD8C5', marginRight: 5 }} />
+        <AppText variant="micro" color="rgba(244,239,230,0.72)">
+          PPG (cyan)
+        </AppText>
+      </View>
     </View>
   );
 }

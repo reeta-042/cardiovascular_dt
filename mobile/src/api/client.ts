@@ -27,6 +27,7 @@ export class ApiError extends Error {
 export interface RequestOptions {
   method?: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE';
   body?: unknown;
+  rawBody?: Uint8Array | ArrayBuffer;
   formData?: FormData;
   auth?: boolean;
   headers?: Record<string, string>;
@@ -103,7 +104,9 @@ async function parseError(response: Response): Promise<ApiError> {
 async function execute(path: string, options: RequestOptions): Promise<Response> {
   const url = path.startsWith('http') ? path : API_BASE_URL + path;
   const headers: Record<string, string> = { Accept: 'application/json', ...options.headers };
-  if (options.body !== undefined && !options.formData) {
+  if (options.rawBody !== undefined) {
+    if (!headers['Content-Type']) headers['Content-Type'] = 'application/octet-stream';
+  } else if (options.body !== undefined && !options.formData) {
     headers['Content-Type'] = 'application/json';
   }
   const token = getAccessToken();
@@ -114,7 +117,8 @@ async function execute(path: string, options: RequestOptions): Promise<Response>
     method: options.method || 'GET',
     headers,
   };
-  if (options.formData) init.body = options.formData;
+  if (options.rawBody !== undefined) init.body = options.rawBody as unknown as BodyInit;
+  else if (options.formData) init.body = options.formData;
   else if (options.body !== undefined) init.body = JSON.stringify(options.body);
   return fetchWithTimeout(url, init, options.timeoutMs || requestTimeoutMs, options.signal);
 }

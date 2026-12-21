@@ -20,7 +20,7 @@ import type { ToolsStackParamList } from '../../navigation/types';
 
 type Props = NativeStackScreenProps<ToolsStackParamList, 'HospitalManagement'>;
 
-export function HospitalManagementScreen(_props: Props) {
+export function HospitalManagementScreen({ navigation }: Props) {
   const activeHospitalId = useAuthStore((s) => s.activeHospitalId);
   const user = useAuthStore((s) => s.user);
   const queryClient = useQueryClient();
@@ -109,6 +109,23 @@ export function HospitalManagementScreen(_props: Props) {
         <View style={{ flexDirection: 'row', gap: spacing.sm, marginTop: spacing.sm }}>
           <Badge label={titleCase(hospital?.role || 'staff')} tone="primary" dot />
           <Badge label={hospital?.status || 'active'} tone="success" />
+        </View>
+        <View style={{ flexDirection: 'row', gap: spacing.sm, marginTop: spacing.md }}>
+          <Button
+            label="Manage devices"
+            size="sm"
+            fullWidth={false}
+            style={{ flex: 1 }}
+            onPress={() => navigation.navigate('DevicesAdmin')}
+          />
+          <Button
+            label="Link codes"
+            variant="secondary"
+            size="sm"
+            fullWidth={false}
+            style={{ flex: 1 }}
+            onPress={() => navigation.navigate('LinkCodes')}
+          />
         </View>
       </Card>
 

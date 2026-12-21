@@ -1,8 +1,8 @@
 import React, { useState } from 'react';
 import { Alert, View } from 'react-native';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
-import { createHospitalPatient } from '../../api/hospitals';
+import { createHospitalPatient, listMembers } from '../../api/hospitals';
 import { ApiError } from '../../api/client';
 import { useAuthStore } from '../../store/authStore';
 import { colors, spacing } from '../../theme';
@@ -22,6 +22,16 @@ export function CreatePatientScreen({ navigation }: Props) {
   const [retention, setRetention] = useState('derived_only');
   const [doctorId, setDoctorId] = useState('');
   const [error, setError] = useState<string | null>(null);
+
+  const membersQuery = useQuery({
+    queryKey: ['hospital-members', activeHospitalId],
+    queryFn: () => listMembers(activeHospitalId as string),
+    enabled: !!activeHospitalId,
+  });
+  const clinicians = (membersQuery.data || []).filter((m) => {
+    const role = String(m.role || '').toLowerCase();
+    return role === 'clinician' || role === 'hospital_admin';
+  });
 
   const mutation = useMutation({
     mutationFn: () => {
@@ -76,7 +86,27 @@ export function CreatePatientScreen({ navigation }: Props) {
             <Chip key={value} label={value} selected={retention === value} onPress={() => setRetention(value)} />
           ))}
         </View>
-        <TextField label="Assign doctor (optional)" value={doctorId} onChangeText={setDoctorId} placeholder="doctor user id" />
+        <AppText variant="small" color={colors.inkSoft} style={{ marginBottom: 6 }}>
+          Assign doctor (optional)
+        </AppText>
+        {clinicians.length > 0 ? (
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', marginBottom: spacing.sm }}>
+            {clinicians.map((member) => {
+              const id = String(member.user_id || '');
+              const name = String(member.full_name || member.email || id.slice(0, 8));
+              return (
+                <Chip
+                  key={id}
+                  label={name}
+                  selected={doctorId === id}
+                  onPress={() => setDoctorId(doctorId === id ? '' : id)}
+                />
+              );
+            })}
+          </View>
+        ) : (
+          <TextField label="Doctor user ID (optional)" value={doctorId} onChangeText={setDoctorId} placeholder="doctor user id" />
+        )}
         {error ? (
           <AppText variant="small" color={colors.danger} style={{ marginBottom: spacing.sm }}>
             {error}

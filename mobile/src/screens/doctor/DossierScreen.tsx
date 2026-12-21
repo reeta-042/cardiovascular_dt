@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
-import { Alert, View } from 'react-native';
+import { Alert, Share, View } from 'react-native';
+import { File, Paths } from 'expo-file-system';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { API_BASE_URL } from '../../config';
@@ -39,12 +40,17 @@ export function DossierScreen({ route }: Props) {
       });
       if (!response.ok) throw new Error('Could not generate dossier PDF (' + response.status + ').');
       const digest = response.headers.get('x-content-sha256') || response.headers.get('X-Content-SHA256');
-      if (!digest) throw new Error('PDF generated without a SHA-256 digest header.');
+      if (!digest) throw new Error('Could not verify this PDF. Please try again.');
+      const buffer = await response.arrayBuffer();
+      const file = new File(Paths.cache, 'cardiosynx_dossier_' + patientId.slice(0, 8) + '.pdf');
+      file.create({ overwrite: true, intermediates: true });
+      await file.write(new Uint8Array(buffer));
       setPdfDigest(digest);
+      await Share.share({ url: file.uri, title: 'Cardiologist Dossier PDF' }).catch(() => undefined);
       return digest;
     },
-    onSuccess: (digest) => {
-      Alert.alert('PDF ready', 'SHA-256: ' + digest.slice(0, 12) + '... You can now acknowledge receipt.');
+    onSuccess: () => {
+      Alert.alert('PDF ready', 'Review the consult summary, then tap Acknowledge PDF to record receipt.');
     },
     onError: (err) => Alert.alert('PDF error', err instanceof Error ? err.message : 'Try again.'),
   });
@@ -56,7 +62,7 @@ export function DossierScreen({ route }: Props) {
     },
     onSuccess: (res) => {
       setPdfAckAt(res.timestamp);
-      Alert.alert('Receipt acknowledged', 'Recorded SHA-256 receipt for this dossier PDF.');
+      Alert.alert('Receipt acknowledged', 'Recorded receipt for this consult PDF.');
     },
     onError: (err) => Alert.alert('Could not acknowledge', err instanceof Error ? err.message : 'Try again.'),
   });
@@ -262,7 +268,7 @@ export function DossierScreen({ route }: Props) {
             </View>
             {pdfDigest ? (
               <AppText variant="micro" color={colors.muted} style={{ marginTop: spacing.sm }}>
-                SHA-256: {pdfDigest.slice(0, 16)}...{pdfAckAt ? ' · Receipt recorded ' + formatDateTime(pdfAckAt) : ''}
+                Document ref {pdfDigest.slice(0, 12)}{pdfAckAt ? ' · Receipt recorded ' + formatDateTime(pdfAckAt) : ''}
               </AppText>
             ) : null}
 

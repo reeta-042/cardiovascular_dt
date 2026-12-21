@@ -351,6 +351,24 @@ class BleController {
     useBleStore.setState({ syncing: true, syncMessage: null });
     try {
       const outcome = await syncQueuedCaptures(useAuthStore.getState().patientId || undefined);
+      const accepted = outcome.details?.results.filter((item) => item.status === 'accepted' && item.upload?.upload_id) || [];
+      const latestUpload = accepted[accepted.length - 1]?.upload;
+      if (latestUpload?.upload_id) {
+        const report = await this.pollUploadReport(latestUpload.upload_id);
+        useBleStore.setState({
+          lastUpload: {
+            status: 'uploaded',
+            message: outcome.message,
+            uploadId: latestUpload.upload_id,
+            quality: typeof report?.quality === 'number' ? report.quality : typeof latestUpload.quality === 'number' ? latestUpload.quality : null,
+            mode: report?.mode ?? null,
+            historical: report?.historical ?? false,
+            pressures: report?.pressures ?? null,
+            hrBpm: typeof report?.hr_bpm === 'number' ? report.hr_bpm : null,
+            notice: report?.notice ?? null,
+          },
+        });
+      }
       useBleStore.setState({ syncMessage: outcome.message, error: outcome.failed ? outcome.message : null });
     } catch (error) {
       useBleStore.setState({ error: error instanceof Error ? error.message : 'Sync failed.' });

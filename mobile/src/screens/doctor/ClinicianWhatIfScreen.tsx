@@ -1,8 +1,8 @@
 import React, { useState } from 'react';
 import { Alert, Switch, View } from 'react-native';
-import { useMutation, useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
-import { getScenarioChart, promoteScenario, runWhatIf } from '../../api/assistant';
+import { getPromotedScenarios, getScenarioChart, promoteScenario, runWhatIf } from '../../api/assistant';
 import { getAnalysis } from '../../api/patients';
 import { colors, fonts, radius, spacing } from '../../theme';
 import { AppText, Button, Card, ErrorBlock, LoadingBlock, Screen, SectionHeader, TextField } from '../../components/ui';
@@ -15,7 +15,12 @@ type Props = NativeStackScreenProps<TriageStackParamList, 'ClinicianWhatIf'>;
 
 export function ClinicianWhatIfScreen({ route }: Props) {
   const { patientId, patientName } = route.params;
+  const queryClient = useQueryClient();
   const analysis = useQuery({ queryKey: ['analysis', patientId], queryFn: () => getAnalysis(patientId) });
+  const promotedQuery = useQuery({
+    queryKey: ['promoted-scenarios', patientId],
+    queryFn: () => getPromotedScenarios(patientId, 'cardiologist'),
+  });
   const baselineReport = analysis.data?.report;
   const [sbpOverride, setSbpOverride] = useState<string | null>(null);
   const [dbpOverride, setDbpOverride] = useState<string | null>(null);
@@ -71,6 +76,7 @@ export function ClinicianWhatIfScreen({ route }: Props) {
         clinician_notes: notes.trim() || undefined,
       }),
     onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['promoted-scenarios', patientId] });
       Alert.alert('Scenario promoted', 'Visibility was updated for this scenario.');
       setScenario((prev: any) => prev ? { ...prev, clinician_notes: notes, promoted_to_patient: false, promoted_to_cardiologist: shareCardiologist } : prev);
     },
@@ -131,6 +137,35 @@ export function ClinicianWhatIfScreen({ route }: Props) {
             {error}
           </AppText>
         ) : null}
+        <View style={{ flexDirection: 'row', gap: spacing.sm, marginBottom: spacing.sm }}>
+          <Button
+            label="+5 bpm HR"
+            variant="secondary"
+            size="sm"
+            fullWidth={false}
+            style={{ flex: 1 }}
+            onPress={() => {
+              const current = Number(hr) || Math.round(Number(baselineReport?.theta?.HR?.value) || 70);
+              setHrOverride(String(current + 5));
+            }}
+          />
+          <Button
+            label="Reset baseline"
+            variant="ghost"
+            size="sm"
+            fullWidth={false}
+            style={{ flex: 1 }}
+            onPress={() => {
+              setSbpOverride(null);
+              setDbpOverride(null);
+              setHrOverride(null);
+              setSvOverride(null);
+              setScenario(null);
+              setChart(null);
+              setError(null);
+            }}
+          />
+        </View>
         <Button label="Run simulation" onPress={() => runMutation.mutate()} loading={runMutation.isPending} />
       </Card>
 
@@ -227,6 +262,27 @@ export function ClinicianWhatIfScreen({ route }: Props) {
               loading={promoteMutation.isPending}
             />
           </Card>
+        </>
+      ) : null}
+
+      {promotedQuery.data && promotedQuery.data.length > 0 ? (
+        <>
+          <SectionHeader kicker="Saved" title="Promoted scenarios" subtitle="Shared with the cardiologist" />
+          {promotedQuery.data.slice(0, 5).map((item) => {
+            const pressures = (item.scenario as { pressures?: { SBP?: number; DBP?: number } } | undefined)?.pressures;
+            return (
+            <Card key={item.scenario_id} tone="flat">
+              <AppText variant="bodyStrong">
+                SBP {pressures?.SBP !== undefined ? Math.round(Number(pressures.SBP)) : '--'} / DBP {pressures?.DBP !== undefined ? Math.round(Number(pressures.DBP)) : '--'} mmHg
+              </AppText>
+              {item.clinician_notes ? (
+                <AppText variant="small" color={colors.inkSoft} style={{ marginTop: 4 }}>
+                  {item.clinician_notes}
+                </AppText>
+              ) : null}
+            </Card>
+            );
+          })}
         </>
       ) : null}
     </Screen>

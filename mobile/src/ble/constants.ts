@@ -9,7 +9,7 @@
  * start/stop command bytes, and ADC scaling with the hardware team.
  */
 
-export const BLE_SERVICE_UUID = '8ec90001-f315-4f60-9fb8-838830daea50';
+export const BLE_SERVICE_UUID = '4fafc201-1fb5-459e-8fcc-c5c9c331914b';
 export const BLE_CONTROL_UUID = '8ec90002-f315-4f60-9fb8-838830daea50';
 export const BLE_STREAM_UUID = '8ec90003-f315-4f60-9fb8-838830daea50';
 export const BLE_STATUS_UUID = '8ec90004-f315-4f60-9fb8-838830daea50';

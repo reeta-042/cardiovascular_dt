@@ -46,12 +46,22 @@ export function EhrManualEntryScreen({ navigation, route }: Props) {
   const [sex, setSex] = useState<'M' | 'F'>('M');
   const [smoker, setSmoker] = useState(false);
   const [diabetes, setDiabetes] = useState(false);
+  const [bpSource, setBpSource] = useState<'clinic_cuff' | 'home_cuff'>('clinic_cuff');
+  const [visitDate, setVisitDate] = useState('');
   const [values, setValues] = useState<Record<string, string>>({});
   const [error, setError] = useState<string | null>(null);
 
   const mutation = useMutation({
     mutationFn: async () => {
       if (!patientId) throw new Error('No patient selected.');
+      let measurementTimestamp = Math.floor(Date.now() / 1000);
+      if (visitDate.trim()) {
+        const parsedMs = Date.parse(visitDate.trim() + 'T12:00:00Z');
+        if (!Number.isFinite(parsedMs)) {
+          throw new Error('Visit date must be YYYY-MM-DD.');
+        }
+        measurementTimestamp = Math.floor(parsedMs / 1000);
+      }
       const structured: Record<string, unknown> = {
         sbp: Number(sbp),
         dbp: Number(dbp),
@@ -66,9 +76,9 @@ export function EhrManualEntryScreen({ navigation, route }: Props) {
       const record = await createEhrRecord({
         patient_id: patientId,
         structured_static: structured,
-        context: { smoker, diabetes },
+        context: { smoker, diabetes, bp_source: bpSource },
         source: 'ehr_endpoint',
-        measurement_timestamp: Math.floor(Date.now() / 1000),
+        measurement_timestamp: measurementTimestamp,
       });
       await createEhrPrior(patientId, record.record_id).catch(() => undefined);
       await predict(patientId, record.record_id).catch(() => undefined);
@@ -145,7 +155,20 @@ export function EhrManualEntryScreen({ navigation, route }: Props) {
 
       <Card>
         <AppText variant="h3">Context</AppText>
-        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: spacing.md }}>
+        <AppText variant="small" color={colors.inkSoft} style={{ marginTop: spacing.sm, marginBottom: 6 }}>
+          BP source
+        </AppText>
+        <View style={{ flexDirection: 'row', marginBottom: spacing.sm }}>
+          <Chip label="Clinic cuff" selected={bpSource === 'clinic_cuff'} onPress={() => setBpSource('clinic_cuff')} />
+          <Chip label="Home cuff" selected={bpSource === 'home_cuff'} onPress={() => setBpSource('home_cuff')} />
+        </View>
+        <TextField
+          label="Visit date (optional)"
+          value={visitDate}
+          onChangeText={setVisitDate}
+          placeholder="YYYY-MM-DD (defaults to today)"
+        />
+        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: spacing.sm }}>
           <AppText variant="body">Current smoker</AppText>
           <Switch value={smoker} onValueChange={setSmoker} trackColor={{ true: colors.primary }} />
         </View>
