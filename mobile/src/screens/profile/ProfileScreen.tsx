@@ -1,5 +1,7 @@
 import React, { useState } from 'react';
-import { Alert, Pressable, View } from 'react-native';
+import { Alert, Platform, Pressable, View } from 'react-native';
+import { File, Paths } from 'expo-file-system';
+import * as Sharing from 'expo-sharing';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { listSessions, revokeSession } from '../../api/auth';
@@ -85,9 +87,39 @@ export function ProfileScreen(_props: Props) {
 
   const exportMutation = useMutation({
     mutationFn: () => exportPatient(patientId as string),
-    onSuccess: (data) => {
-      const size = JSON.stringify(data).length;
-      Alert.alert('Export ready', 'Your export contains ' + String((data.records as unknown[])?.length || 0) + ' records and ' + String((data.observations as unknown[])?.length || 0) + ' observations (' + Math.round(size / 1024) + ' KB).');
+    onSuccess: async (data) => {
+      const json = JSON.stringify(data, null, 2);
+      const summary =
+        'Exported ' +
+        String((data.records as unknown[])?.length || 0) +
+        ' records and ' +
+        String((data.observations as unknown[])?.length || 0) +
+        ' observations (' +
+        Math.max(1, Math.round(json.length / 1024)) +
+        ' KB).';
+      if (Platform.OS === 'web') {
+        const blob = new Blob([json], { type: 'application/json' });
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = 'cardiosynx_health_export.json';
+        link.click();
+        URL.revokeObjectURL(url);
+        Alert.alert('Export downloaded', summary);
+        return;
+      }
+      const file = new File(Paths.cache, 'cardiosynx_health_export.json');
+      file.create({ overwrite: true, intermediates: true });
+      await file.write(json);
+      if (await Sharing.isAvailableAsync()) {
+        await Sharing.shareAsync(file.uri, {
+          mimeType: 'application/json',
+          UTI: 'public.json',
+          dialogTitle: 'Export Health Data',
+        });
+      } else {
+        Alert.alert('Export ready', summary);
+      }
     },
     onError: (err) => Alert.alert('Export failed', err instanceof ApiError ? err.message : 'Try again.'),
   });

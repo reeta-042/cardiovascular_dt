@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
-import { Alert, Share, View } from 'react-native';
+import { Alert, Platform, View } from 'react-native';
 import { File, Paths } from 'expo-file-system';
+import * as Sharing from 'expo-sharing';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { API_BASE_URL } from '../../config';
@@ -42,11 +43,27 @@ export function DossierScreen({ route }: Props) {
       const digest = response.headers.get('x-content-sha256') || response.headers.get('X-Content-SHA256');
       if (!digest) throw new Error('Could not verify this PDF. Please try again.');
       const buffer = await response.arrayBuffer();
+      setPdfDigest(digest);
+      if (Platform.OS === 'web') {
+        const blob = new Blob([buffer], { type: 'application/pdf' });
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = 'cardiosynx_dossier_' + patientId.slice(0, 8) + '.pdf';
+        link.click();
+        URL.revokeObjectURL(url);
+        return digest;
+      }
       const file = new File(Paths.cache, 'cardiosynx_dossier_' + patientId.slice(0, 8) + '.pdf');
       file.create({ overwrite: true, intermediates: true });
       await file.write(new Uint8Array(buffer));
-      setPdfDigest(digest);
-      await Share.share({ url: file.uri, title: 'Cardiologist Dossier PDF' }).catch(() => undefined);
+      if (await Sharing.isAvailableAsync()) {
+        await Sharing.shareAsync(file.uri, {
+          mimeType: 'application/pdf',
+          UTI: 'com.adobe.pdf',
+          dialogTitle: 'Cardiologist Dossier PDF',
+        });
+      }
       return digest;
     },
     onSuccess: () => {

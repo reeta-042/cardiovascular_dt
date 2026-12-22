@@ -225,14 +225,33 @@ export function ClinicianWhatIfScreen({ route }: Props) {
 
           {chart && chart.series?.length > 0 ? (
             <Card>
-              {chart.series.map((item: any) => (
-                <View key={item.name} style={{ marginBottom: spacing.md }}>
-                  <AppText variant="tiny" color={colors.muted}>
-                    {item.name === 'scenario' ? 'Scenario' : 'Baseline'}
-                  </AppText>
-                  <WaveformChart x={item.x} y={item.y} color={item.name === 'scenario' ? colors.accent : colors.primary} height={130} />
-                </View>
-              ))}
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.lg, marginBottom: spacing.sm }}>
+                {chart.series.map((item: any) => (
+                  <View key={item.name} style={{ flexDirection: 'row', alignItems: 'center' }}>
+                    <View
+                      style={{
+                        width: 14,
+                        height: 3,
+                        borderRadius: 2,
+                        backgroundColor: item.name === 'scenario' ? colors.accent : colors.primary,
+                        marginRight: 6,
+                      }}
+                    />
+                    <AppText variant="tiny" color={colors.inkSoft}>
+                      {item.name === 'scenario' ? 'Scenario' : 'Baseline'}
+                    </AppText>
+                  </View>
+                ))}
+              </View>
+              <WaveformChart
+                series={chart.series.map((item: any) => ({
+                  name: item.name,
+                  x: item.x,
+                  y: item.y,
+                  color: item.name === 'scenario' ? colors.accent : colors.primary,
+                }))}
+                height={180}
+              />
             </Card>
           ) : null}
 
