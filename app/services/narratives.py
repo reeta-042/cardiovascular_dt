@@ -17,10 +17,22 @@ from agents.narrative import (
     synthesize,
 )
 from app.security.rbac import has_active_consent
+from deployment.config import settings
 from deployment.hosted import api_client, enabled
 
 log = logging.getLogger(__name__)
 URGENT = {"emergency_symptoms", "urgent_cuff_review", "low_cuff_review"}
+
+
+def explain_status(status, origin=None, reason=None):
+    """Keep writer diagnostics outside the stored report and numerical results."""
+    if status is None:
+        return
+    status["explanation_source"] = (origin or {}).get("source") or "deterministic_rules"
+    if origin and origin.get("model"):
+        status["explanation_model"] = origin["model"]
+    if reason:
+        status["explanation_skip_reason"] = reason
 
 
 def _run_writer(patient, *, system: str, facts: Dict[str, Any], keys,
@@ -30,6 +42,8 @@ def _run_writer(patient, *, system: str, facts: Dict[str, Any], keys,
         return None, "no_patient_context"
     if not enabled("CARDIOSYNX_AI_NARRATIVES", True):
         return None, "narratives_disabled"
+    if not enabled("LLM_API_ENABLED", settings.llm_api_enabled):
+        return None, "llm_api_disabled"
     client = api_client()
     if client is None:
         return None, "no_llm_provider_configured"
@@ -48,12 +62,12 @@ def _run_writer(patient, *, system: str, facts: Dict[str, Any], keys,
         return (paragraphs, origin), None
     except Exception as exc:
         # Never log API keys, provider payloads, or patient data.
-        log.warning("Grounded narrative unavailable (%s: %s). Keeping deterministic text.",
-                    type(exc).__name__, str(exc)[:120])
+        log.warning("Grounded narrative unavailable (%s). Keeping deterministic text.",
+                    type(exc).__name__)
         return None, f"provider_error:{type(exc).__name__}"
 
 
-def summaries(patient, report, plan, recorded_line):
+def summaries(patient, report, plan, recorded_line, *, status=None):
     """Generate grounded patient and clinician summaries from solved visit facts."""
     summary = report["patient_summary"]
     clinician = report.get("clinician_summary")
@@ -64,13 +78,17 @@ def summaries(patient, report, plan, recorded_line):
     r_est = theta.get("R") or {}
     c_est = theta.get("C") or {}
     quantities = [hr, *(p.get(key) for key in ("SBP", "DBP", "MAP", "PP"))]
+    if plan["review"] in URGENT or summary.get("has_emergency_alert") or summary.get("red_flags"):
+        explain_status(status, reason="urgent_review")
+        return None
+    if (report.get("estimate_provenance") or {}).get("historical"):
+        explain_status(status, reason="historical_estimate")
+        return None
     if (not clinician or not summary.get("status_text")
             or not all(isinstance(q, dict) and isinstance(q.get("value"), (float, int))
                        and math.isfinite(q["value"]) for q in quantities)
-            or not p["SBP"].get("physiologically_plausible")
-            or summary.get("has_emergency_alert") or summary.get("red_flags")
-            or plan["review"] in URGENT
-            or (report.get("estimate_provenance") or {}).get("historical")):
+            or not p["SBP"].get("physiologically_plausible")):
+        explain_status(status, reason="estimate_unavailable_or_implausible")
         return None
 
     hr_v = round(float(hr["value"]), 1)
@@ -105,12 +123,13 @@ def summaries(patient, report, plan, recorded_line):
         ),
     }
 
-    result, _reason = _run_writer(
+    result, reason = _run_writer(
         patient,
         system=SUMMARIES_SYSTEM,
         facts=facts,
         keys=("patient", "clinician"),
     )
+    explain_status(status, result[1] if result else None, reason)
     if result is None:
         return None
     paragraphs, origin = result
@@ -123,9 +142,10 @@ def summaries(patient, report, plan, recorded_line):
     return True
 
 
-def specialist(patient, hemo, plan):
+def specialist(patient, hemo, plan, *, status=None):
     """Generate a grounded cardiology opening from filtered longitudinal hemodynamics."""
     if plan["review"] in URGENT:
+        explain_status(status, reason="urgent_review")
         return None
     p = hemo["pressures"]
     recorded = plan.get("latest_recorded_bp")
@@ -157,12 +177,13 @@ def specialist(patient, hemo, plan):
             "Confirm blood pressure clinically with a validated cuff."
         ),
     }
-    result, _reason = _run_writer(
+    result, reason = _run_writer(
         patient,
         system=SPECIALIST_SYSTEM,
         facts=facts,
         keys=("specialist",),
     )
+    explain_status(status, result[1] if result else None, reason)
     return result
 
 

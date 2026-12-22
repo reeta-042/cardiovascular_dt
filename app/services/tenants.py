@@ -563,8 +563,12 @@ def patient_reports(principal: Principal, patient_id: str, *, use_ai=True) -> Di
     patient = require_patient_access(principal, patient_id, scope="read")
     promoted = assistant.list_promoted_scenarios(principal, patient_id, for_patient=True)
     plan = care_for(patient_id)
+    status = {"deterministic": "True"}
+    report = with_care(store.get_report(patient_id), plan, patient=patient if use_ai else None,
+                       status=status)
     return {
-        "report": sanitize(with_care(store.get_report(patient_id), plan, patient=patient if use_ai else None)),
+        "report": sanitize(report),
+        "validation_status": status,
         "care_plan": sanitize(plan),
         "fusion": sanitize(store.get_fusion(patient_id)),
         "twin_state": sanitize(store.get_twin_state(patient_id)),

@@ -19,9 +19,10 @@ def care_for(patient_id):
     return care_plan(records, store.list_observations(patient_id, limit=50), time.time())
 
 
-def with_care(report, plan, *, patient=None):
+def with_care(report, plan, *, patient=None, status=None):
     """Refresh advice without rewriting a historical model report."""
     if not report or not report.get("patient_summary"):
+        narratives.explain_status(status, reason="no_report")
         return report
     report = deepcopy(report)
     summary = report["patient_summary"]
@@ -50,7 +51,9 @@ def with_care(report, plan, *, patient=None):
             recorded.get("bp_source"), "Recorded BP (source unspecified)")
         recorded_line = (f"{recorded['sbp']:g}/{recorded['dbp']:g} mmHg "
                          f"({label}, {day(recorded['measurement_timestamp'])})")
-    if patient is not None and narratives.summaries(patient, report, plan, recorded_line):
+    if patient is None:
+        narratives.explain_status(status, reason="ai_disabled_for_request")
+    elif narratives.summaries(patient, report, plan, recorded_line, status=status):
         return report
     if recorded_line:
         line = (f"{label} on {day(recorded['measurement_timestamp'])} "

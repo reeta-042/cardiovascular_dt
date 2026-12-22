@@ -240,19 +240,36 @@ class NarrativeTests(unittest.TestCase):
 
     def test_all_failed_keep_local_report(self):
         self.responses = {name: lambda p: "not JSON" for name in (PRIMARY, SUBQ, QWEN)}
-        self.assertEqual(self.get()["report"], self.get("analysis?ai=false")["report"])
+        failed = self.get()
+        local = self.get("analysis?ai=false")
+        self.assertEqual(failed["report"], local["report"])
+        self.assertTrue(failed["validation_status"]["explanation_skip_reason"].startswith("provider_error:"))
+        self.assertEqual(local["validation_status"]["explanation_skip_reason"], "ai_disabled_for_request")
         self.assertEqual([name for name, _ in self.calls], [PRIMARY, SUBQ, QWEN])
+
+    def test_missing_provider_and_disabled_request_explained_on_each_view(self):
+        with patch("app.services.narratives.api_client", return_value=None):
+            for view in ("analysis", "reports", "cardiologist-dossier"):
+                status = self.get(view)["validation_status"]
+                self.assertEqual(status["explanation_skip_reason"], "no_llm_provider_configured")
+                self.assertEqual(status["explanation_source"], "deterministic_rules")
+                off = self.get(view + "?ai=false")["validation_status"]
+                self.assertEqual(off["explanation_skip_reason"], "ai_disabled_for_request")
+        self.assertEqual(self.calls, [])
 
     def test_consent_and_switches(self):
         for key in ("CARDIOSYNX_AI_NARRATIVES", "LLM_API_ENABLED"):
             with patch.dict(os.environ, {key: "false"}):
                 self.assertFalse(_llm_api_status()["narratives_enabled"])
-                self.assertEqual(self.get()["report"]["patient_summary"]["source"], "deterministic_rules")
+                view = self.get()
+                self.assertEqual(view["report"]["patient_summary"]["source"], "deterministic_rules")
+                self.assertEqual(view["validation_status"]["explanation_skip_reason"],
+                                 "llm_api_disabled" if key == "LLM_API_ENABLED" else "narratives_disabled")
         response = self.client.post(self.path + "consent", headers=self.headers, json={
             "consent_status": "granted", "expires_at": 1.0,
         })
         self.assertEqual(response.status_code, 200, response.text)
-        self.assertEqual(self.get()["report"]["patient_summary"]["source"], "deterministic_rules")
+        self.assertEqual(self.get()["validation_status"]["explanation_skip_reason"], "consent_required")
         self.assertEqual(self.calls, [])
 
     def test_urgent_review_does_not_wait_for_writer(self):
@@ -263,6 +280,7 @@ class NarrativeTests(unittest.TestCase):
         view = self.get()
         summary = view["report"]["patient_summary"]
         self.assertTrue(summary["has_emergency_alert"])
+        self.assertEqual(view["validation_status"]["explanation_skip_reason"], "urgent_review")
         self.assertEqual(summary["status_text"], view["care_plan"]["next_action"])
         self.assertEqual(self.get("cardiologist-dossier")["specialist_consult_narrative"]["source"],
                          "deterministic_rules")

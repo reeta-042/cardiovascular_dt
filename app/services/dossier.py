@@ -561,7 +561,12 @@ def build_cardiologist_dossier(principal: Principal,
         hemodynamics, diurnal_dynamics, ehr_correlates)
 
     plan = care_for(patient_id)
-    written = narratives.specialist(patient, hemodynamics, plan) if use_ai else None
+    status = {"deterministic": "True"}
+    if use_ai:
+        written = narratives.specialist(patient, hemodynamics, plan, status=status)
+    else:
+        written = None
+        narratives.explain_status(status, reason="ai_disabled_for_request")
     origin = written[1] if written else {"source": "deterministic_rules"}
     narrative = _build_cardiologist_narrative(
         opening=written[0]["specialist"] if written else None,
@@ -602,7 +607,7 @@ def build_cardiologist_dossier(principal: Principal,
             **origin,
             "verification": "clinical_review_required",
         },
-        "validation_status": {"deterministic": "True", "explanation_source": origin["source"]},
+        "validation_status": status,
         "disclaimer": REPORT_DISCLAIMER,
     }
 

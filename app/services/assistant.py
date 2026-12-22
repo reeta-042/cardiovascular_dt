@@ -397,7 +397,7 @@ def what_if(principal: Principal, patient_id: str,
         raise StageError("assistant", "invalid_baseline", "Start a new simulation.", 422)
     result = _compute_scenario(patient_id, changes, parent=parent)
     origin = None
-    skip_reason = None
+    skip_reason = None if use_ai else "ai_disabled_for_request"
     if persist and use_ai:
         if care_for(patient_id)["review"] in narratives.URGENT:
             skip_reason = "urgent_review"
@@ -792,7 +792,8 @@ def message(principal: Principal, patient_id: str, text: str, *,
                 body = "There are fewer than two eligible clinic days. " + body
         return reply("care", body, action=intent)
     if action == "show_current":
-        report = with_care(store.get_report(patient_id), plan, patient=patient if include_explanation else None)
+        report = with_care(store.get_report(patient_id), plan,
+                           patient=patient if include_explanation else None, status=status)
         if not report or not report.get("pressure"):
             return reply("defer", "There is no visit estimate to explain. " + CHECK)
         p = report["pressure"]
