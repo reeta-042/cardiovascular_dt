@@ -397,11 +397,24 @@ def what_if(principal: Principal, patient_id: str,
         raise StageError("assistant", "invalid_baseline", "Start a new simulation.", 422)
     result = _compute_scenario(patient_id, changes, parent=parent)
     origin = None
-    if persist and use_ai and care_for(patient_id)["review"] not in narratives.URGENT:
-        origin = narratives.scenario(patient, result)
+    skip_reason = None
+    if persist and use_ai:
+        if care_for(patient_id)["review"] in narratives.URGENT:
+            skip_reason = "urgent_review"
+        else:
+            origin = narratives.scenario(patient, result)
+            skip_reason = result.pop("_narrative_skip_reason", None)
     scenario_id = (_persist_scenario(
         principal, patient_id, {"changes": changes, "baseline_scenario_id": baseline_scenario_id}, result)
         if persist else None)
+    val_status: Dict[str, Any] = {
+        "deterministic": "True",
+        "explanation_source": origin["source"] if origin else "deterministic",
+        "explanation_model": origin["model"] if origin else None,
+        "clinical_validation": "research_only",
+    }
+    if not origin and skip_reason:
+        val_status["explanation_skip_reason"] = skip_reason
     return {
         "scenario_id": scenario_id or "",
         "patient_id": patient_id,
@@ -409,10 +422,7 @@ def what_if(principal: Principal, patient_id: str,
         "hypothetical": True,
         **result,
         "chart_id": scenario_id or "",
-        "validation_status": {"deterministic": "True",
-                              "explanation_source": origin["source"] if origin else "deterministic",
-                              "explanation_model": origin["model"] if origin else None,
-                              "clinical_validation": "research_only"},
+        "validation_status": val_status,
     }
 
 
@@ -790,7 +800,7 @@ def message(principal: Principal, patient_id: str, text: str, *,
         body = (f"Latest saved research estimate at {report.get('generated_from_timestamp_iso', 'unknown time')} "
                 f"is {p['SBP']['value']:.0f}/{p['DBP']['value']:.0f} mmHg. "
                 + summary.get("status_text", CHECK))
-        if summary.get("mode") == "constrained_composition":
+        if summary.get("mode") in ("grounded_synthesis", "constrained_composition"):
             status.update(explanation_source=summary["source"], explanation_model=summary["model"])
             body = f"Latest saved research estimate at {report.get('generated_from_timestamp_iso', 'unknown time')}. " + summary["text"]
         return reply("show_current", body, action=intent, report=report)

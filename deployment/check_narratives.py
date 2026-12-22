@@ -2,7 +2,7 @@
 
 import re
 
-from agents.narrative import compose
+from agents.narrative import SCENARIO_SYSTEM, synthesize
 from deployment.config import settings
 from deployment.hosted import enabled, hosted_models, request_timeout
 
@@ -13,18 +13,29 @@ def main():
             or not enabled("CARDIOSYNX_AI_NARRATIVES", True)):
         print("Skipped. Enable hosted narratives and configure a provider key.")
         return 2
-    groups = {
-        "patient": [
-            ["your estimated blood pressure is {bp}", "the model estimates your blood pressure at {bp}"],
-            ["your estimated heart rate is {hr}", "the model estimates your heart rate at {hr}"],
-        ],
-        "clinician": [["estimated BP is {bp}"], ["estimated heart rate is {hr}"]],
+    facts = {
+        "simulation_mode": "forward",
+        "baseline": {"SBP": 120.0, "DBP": 80.0, "MAP": 93.3, "PP": 40.0,
+                     "HR": 72.0, "SV": 80.0, "CO_L_per_min": 5.76, "R": 0.97, "C": 1.35},
+        "scenario": {"SBP": 128.5, "DBP": 88.2, "MAP": 101.6, "PP": 40.3,
+                     "HR": 77.0, "SV": 80.0, "CO_L_per_min": 6.16, "R": 0.97, "C": 1.35},
+        "pressure_delta_mmhg": {"SBP": 8.5, "DBP": 8.2, "MAP": 8.3, "PP": 0.3},
+        "direction": {"SBP": "rose", "DBP": "rose", "MAP": "rose", "PP": "unchanged"},
+        "cardiac_output_delta_l_per_min": 0.4,
+        "applied_changes": [{"parameter": "HR", "old": 72.0, "new": 77.0, "delta": 5.0, "unit": "bpm"}],
+        "assumptions": "Only the requested parameters change. All other parameters stay fixed.",
     }
     failed = False
     for entry in chain:
         try:
             client = entry.client(request_timeout(len(chain)))
-            compose(client, groups, {"bp": "120/80 mmHg", "hr": "72 bpm"})
+            synthesize(
+                client,
+                system=SCENARIO_SYSTEM,
+                facts=facts,
+                keys=("scenario",),
+                direction_guards={"SBP": 8.5, "DBP": 8.2},
+            )
             status = "validated"
         except Exception as exc:
             # Never print a provider response or exception message, which may contain a key.

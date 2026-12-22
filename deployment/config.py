@@ -130,6 +130,17 @@ class Settings:
             "GEMINI_MODEL", "gemini-4-hydrogen"))
     gemini_thinking_level: Optional[str] = field(
         default_factory=lambda: os.environ.get("GEMINI_THINKING_LEVEL") or None)
+    subq_api_key: Optional[str] = field(
+        default_factory=lambda: os.environ.get("SUBQ_API_KEY") or None)
+    subq_api_url: str = field(
+        default_factory=lambda: os.environ.get(
+            "SUBQ_API_URL", "https://api.subq.ai/v1"))
+    subq_model: str = field(
+        default_factory=lambda: os.environ.get(
+            "SUBQ_MODEL", "subq-savant-1.4"))
+    subq_reasoning_effort: str = field(
+        default_factory=lambda: os.environ.get(
+            "SUBQ_REASONING_EFFORT", "low"))
     llm_api_key: Optional[str] = field(
         default_factory=lambda: (
             os.environ.get("LLM_API_KEY")
@@ -261,14 +272,19 @@ class Settings:
             "llm_api": {
                 "provider": (
                     "gemini" if (self.llm_provider == "gemini" or self.gemini_api_key)
-                    else ("openai_compatible" if self.llm_api_key else "none")
+                    else ("subq" if (self.llm_provider == "subq" or self.subq_api_key)
+                          else ("openai_compatible" if self.llm_api_key else "none"))
                 ),
-                "enabled": bool(self.llm_api_enabled and (self.gemini_api_key or self.llm_api_key)),
-                "configured": bool(self.gemini_api_key or self.llm_api_key),
+                "enabled": bool(self.llm_api_enabled and (self.gemini_api_key or self.subq_api_key or self.llm_api_key)),
+                "configured": bool(self.gemini_api_key or self.subq_api_key or self.llm_api_key),
                 "model": (
                     self.gemini_model
                     if (self.llm_provider == "gemini" or self.gemini_api_key)
-                    else self.llm_api_model
+                    else (self.subq_model if (self.llm_provider == "subq" or self.subq_api_key)
+                          else self.llm_api_model)
+                ),
+                "fallback_model": (
+                    self.subq_model if self.subq_api_key else (self.llm_api_model if self.llm_api_key else None)
                 ),
             },
             "notifications": {

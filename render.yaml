@@ -35,11 +35,17 @@ services:
         value: "true"
       - key: GEMINI_MODEL
         value: gemini-4-hydrogen
-      - key: GEMINI_FALLBACK_MODEL
-        value: gemini-4-neon
       - key: GEMINI_API_KEY
         sync: false
       - key: GEMINI_THINKING_LEVEL
+        value: low
+      - key: SUBQ_API_KEY
+        sync: false
+      - key: SUBQ_API_URL
+        value: https://api.subq.ai/v1
+      - key: SUBQ_MODEL
+        value: subq-savant-1.4
+      - key: SUBQ_REASONING_EFFORT
         value: low
       - key: GROQ_API_KEY
         sync: false

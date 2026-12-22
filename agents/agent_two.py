@@ -173,7 +173,7 @@ class OllamaClient(LLMClient):
 
 
 class OpenAICompatibleClient(LLMClient):
-    """Talks to a hosted OpenAI-compatible chat/completions API (e.g. Qwen DashScope)."""
+    """Talks to a hosted OpenAI-compatible chat/completions API (e.g. SubQ, Groq, Qwen)."""
 
     provider_name = "llm_api"
 
@@ -183,11 +183,13 @@ class OpenAICompatibleClient(LLMClient):
         model: str = "qwen-plus",
         base_url: str = "https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
         timeout: float = 15.0,
+        reasoning_effort: str | None = None,
+        provider_name: str | None = None,
     ):
         if not api_key or not str(api_key).strip():
             raise ValueError("LLM_API_KEY must be set for OpenAICompatibleClient")
         self.api_key = str(api_key).strip()
-        self.model = model
+        self.model = str(model).strip()
         cleaned = base_url.rstrip("/")
         self.endpoint = (
             cleaned if cleaned.endswith("/chat/completions")
@@ -195,7 +197,21 @@ class OpenAICompatibleClient(LLMClient):
         )
         self.timeout = float(timeout)
         self._json_schema_unsupported = False
-        self._reasoning_mode = "none" if "qwen3" in self.model.lower() else None
+        low_model = self.model.lower()
+        self._is_subq = ("savant" in low_model or "subq" in low_model
+                         or (urlparse(self.endpoint).hostname or "").endswith("subq.ai"))
+        if provider_name:
+            self.provider_name = provider_name
+        elif self._is_subq:
+            self.provider_name = "subq"
+        if self._is_subq:
+            # SubQ Savant 1.4 always reasons (none -> HTTP 400); default to "low" for fast API failover.
+            effort = (reasoning_effort or "low").strip().lower()
+            self._reasoning_mode: str | None = effort if effort in ("low", "high", "max") else "low"
+        elif reasoning_effort:
+            self._reasoning_mode = reasoning_effort.strip().lower()
+        else:
+            self._reasoning_mode = "none" if "qwen3" in low_model else None
 
     def _post(self, payload: dict) -> dict:
         req = urllib.request.Request(
@@ -255,9 +271,12 @@ class OpenAICompatibleClient(LLMClient):
 
     @staticmethod
     def _strip_thinking(text: str) -> str:
-        # Reasoning models (e.g. Qwen3) may emit <think>...</think> blocks.
-        cleaned = re.sub(r"<think>.*?</think>", "", text, flags=re.DOTALL)
-        return cleaned.strip()
+        # Reasoning models (e.g. Qwen3, Savant) may emit <think>...</think> blocks or ```json fences.
+        cleaned = re.sub(r"<think>.*?</think>", "", text, flags=re.DOTALL).strip()
+        fence = re.match(r"^```(?:json)?\s*\n?(.*?)\n?```$", cleaned, flags=re.DOTALL | re.IGNORECASE)
+        if fence:
+            cleaned = fence.group(1).strip()
+        return cleaned
 
     @classmethod
     def _extract_content(cls, data: dict) -> str:
@@ -277,15 +296,24 @@ class OpenAICompatibleClient(LLMClient):
             raise ValueError("empty content after stripping thinking tokens")
         return stripped
 
+    def _base_payload(self, messages: list, *, temperature: float | None = 0,
+                      max_tokens: int | None = 1024) -> dict:
+        payload: dict = {"model": self.model, "messages": messages}
+        if not self._is_subq:
+            # SubQ Savant 1.4 rejects temperature != 1 (HTTP 400) and counts
+            # reasoning tokens inside max_tokens (low caps cause content: null).
+            if temperature is not None:
+                payload["temperature"] = temperature
+            if max_tokens is not None:
+                payload["max_tokens"] = max_tokens
+        return payload
+
     def complete_json(self, system: str, messages: list, schema: dict) -> str:
         base_messages = [{"role": "system", "content": system}] + list(messages)
         attempts = []
         if not self._json_schema_unsupported:
             attempts.append({
-                "model": self.model,
-                "messages": base_messages,
-                "temperature": 0,
-                "max_tokens": 1024,
+                **self._base_payload(base_messages, temperature=0, max_tokens=1024),
                 "response_format": {
                     "type": "json_schema",
                     "json_schema": {
@@ -297,18 +325,10 @@ class OpenAICompatibleClient(LLMClient):
             })
         attempts.extend([
             {
-                "model": self.model,
-                "messages": base_messages,
-                "temperature": 0,
-                "max_tokens": 1024,
+                **self._base_payload(base_messages, temperature=0, max_tokens=1024),
                 "response_format": {"type": "json_object"},
             },
-            {
-                "model": self.model,
-                "messages": base_messages,
-                "temperature": 0,
-                "max_tokens": 1024,
-            },
+            self._base_payload(base_messages, temperature=0, max_tokens=1024),
         ])
         last_exc: Exception | None = None
         for idx, payload in enumerate(attempts):
@@ -332,12 +352,7 @@ class OpenAICompatibleClient(LLMClient):
         if system:
             messages.append({"role": "system", "content": system})
         messages.append({"role": "user", "content": prompt})
-        payload = {
-            "model": self.model,
-            "messages": messages,
-            "temperature": temperature,
-            "max_tokens": 2048,
-        }
+        payload = self._base_payload(messages, temperature=temperature, max_tokens=2048)
         try:
             return self._extract_content(
                 self._post_with_reasoning_fallback(payload))
@@ -346,6 +361,35 @@ class OpenAICompatibleClient(LLMClient):
                 f"LLM API returned {self._http_error_detail(exc)}") from exc
         except (OSError, ValueError, KeyError, TypeError) as exc:
             raise LLMUnavailable(f"LLM API request failed: {exc}") from exc
+
+
+class SubQClient(OpenAICompatibleClient):
+    """Subquadratic Savant client (OpenAI-compatible /v1/chat/completions).
+
+    Enforces SubQ Savant 1.4 constraints: omits temperature (must be omitted or 1),
+    omits low max_tokens caps (reasoning tokens share output budget), and uses
+    ``reasoning_effort`` in {low, high, max} (default ``low`` for low latency).
+    """
+
+    provider_name = "subq"
+
+    def __init__(
+        self,
+        api_key: str,
+        model: str = "subq-savant-1.4",
+        base_url: str = "https://api.subq.ai/v1",
+        timeout: float = 15.0,
+        reasoning_effort: str = "low",
+    ):
+        super().__init__(
+            api_key=api_key,
+            model=model,
+            base_url=base_url,
+            timeout=timeout,
+            reasoning_effort=reasoning_effort,
+            provider_name="subq",
+        )
+        self._is_subq = True
 
 
 DEFAULT_GEMINI_MODEL = "gemini-4-hydrogen"
@@ -450,7 +494,7 @@ class GeminiInteractionsClient(LLMClient):
     def _extract_text(interaction) -> str:
         text = getattr(interaction, "output_text", None)
         if isinstance(text, str) and text.strip():
-            return text.strip()
+            return OpenAICompatibleClient._strip_thinking(text.strip())
         parts: list[str] = []
         for item in getattr(interaction, "outputs", None) or ():
             t = getattr(item, "text", None)
@@ -464,7 +508,7 @@ class GeminiInteractionsClient(LLMClient):
                     t = getattr(block, "text", None)
                     if isinstance(t, str) and t:
                         parts.append(t)
-        combined = "".join(parts).strip()
+        combined = OpenAICompatibleClient._strip_thinking("".join(parts).strip())
         if not combined:
             raise ValueError("empty text in Gemini interaction response")
         return combined
@@ -602,7 +646,8 @@ class FallbackLLMClient(LLMClient):
                 low = str(exc).lower()
                 if idx == 0 and any(tok in low for tok in ("503", "429", "timed out", "high demand", "unavailable")):
                     self._cooldown_until = time.monotonic() + self.primary_cooldown_s
-                log.warning("LLM provider %s failed or returned an unusable response", prov)
+                log.warning("LLM provider %s (%s) failed: %s",
+                            prov, getattr(client, "model", ""), type(exc).__name__)
         raise LLMUnavailable(" | ".join(errors) or "no LLM provider available")
 
     def complete_json(self, system: str, messages: list, schema: dict) -> str:

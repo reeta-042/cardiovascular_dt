@@ -546,16 +546,24 @@ def create_app() -> FastAPI:
         events = store.get_twin_events(patient_id)
         prognosis = assess_prognosis(events)
         plan = care_for(patient_id)
+        enriched = with_care(report, plan, patient=patient if ai else None)
+        ps = (enriched or {}).get("patient_summary") or {}
+        val_status: Dict[str, Any] = {
+            "deterministic": "True",
+            "explanation_source": ps.get("source") or "deterministic_rules",
+        }
+        if ps.get("model"):
+            val_status["explanation_model"] = ps["model"]
         return {
             "api_version": API_VERSION,
             "patient_id": patient_id,
-            "report": with_care(report, plan, patient=patient if ai else None),
+            "report": enriched,
             "twin_state": state,
             "care_plan": plan,
             "state_kind": "longitudinal_filter",
             "event_count": len(events),
             "prognosis": prognosis,
-            "validation_status": {"deterministic": "True"},
+            "validation_status": val_status,
         }
 
     @app.post("/patients/{patient_id}/agent/request",
