@@ -13,7 +13,7 @@
 3. [How It Works (Clinic Visit to Cardiologist)](#3-how-it-works-clinic-visit-to-cardiologist)
 4. [Portable Hardware and Signal Pipeline](#4-portable-hardware-and-signal-pipeline)
 5. [The Science and Guarded AI Under the Hood](#5-the-science-and-guarded-ai-under-the-hood)
-6. [Multi-Hospital Benchmark Results](#6-multi-hospital-benchmark-results)
+6. [Paired Multi-Hospital Benchmark Evaluation](#6-paired-multi-hospital-benchmark-evaluation)
 7. [Built for Real-World Constraints and Huawei Cloud](#7-built-for-real-world-constraints-and-huawei-cloud)
 8. [What Is Inside This Repository](#8-what-is-inside-this-repository)
 9. [Quick Start, Testing and Operational Guides](#9-quick-start-testing-and-operational-guides)
@@ -38,7 +38,7 @@ When a patient returns to a primary health centre (PHC) and meets a different nu
 | **Signal & History Depth** | Single spot BP only; no ECG/PPG waveforms | Siloed consumer app; weak clinical handover | Spot score only; no replayable patient history | **30 s synced ECG+PPG + event-sourced twin across visits & nurses** |
 | **Physics & What-If Inquiry** | Static number only | Opaque wellness score | Opaque SBP/DBP head; cannot vary assumptions | **Windkessel ODE `[R, C, HR, SV]` enables isolated Forward & Inverse what-if sandbox** |
 | **Offline & Basic Phones** | Paper works offline, zero follow-up reminders | Requires smartphone & personal data plan | Fails or drops scans during clinic outages | **AES-GCM encrypted offline queue + SMS reminders for feature phones** |
-| **AI Safety & Privacy** | Manual notes only | Canned generic alerts | Free-form LLMs risk hallucinating vitals | **Zero-PHI constrained LLM composer: cloud models never see patient numbers** |
+| **AI Safety & Privacy** | Manual notes only | Canned generic alerts | Free-form LLMs risk hallucinating vitals | **De-identified grounded LLM synthesis: zero PII sent + 4-gate fail-closed verifier** |
 
 ---
 
@@ -108,47 +108,65 @@ Quality-weighted Gaussian precision fusion scales each source's inverse covarian
 \Sigma_{\mathrm{post}}^{-1} = q_p \Sigma_p^{-1} + q_s \Sigma_s^{-1}, \qquad \mu_{\mathrm{post}} = \Sigma_{\mathrm{post}}\left(q_p \Sigma_p^{-1}\mu_p + q_s \Sigma_s^{-1}\mu_s\right)
 ```
 
-### C. Isolated What-If Sandbox, Safety-First Check-In & Zero-PHI Guarded AI
+### C. Isolated What-If Sandbox, Safety-First Check-In & De-Identified Grounded AI
 
-- **Two-Direction What-If Sandbox (`POST /patients/{id}/what-if`):** Runs on an isolated deep copy so live patient history is never mutated—supporting **Forward Sensitivity** (varying e.g. `+5 bpm` while holding `R, C, SV` fixed) and **Inverse Target Fitting** (fitting compatible `R, C` for a hypothetical target such as `130/85 mmHg`). Neither estimates a causal drug response.
+- **Two-Direction What-If Sandbox (`POST /patients/{id}/what-if`):** Runs on an isolated deep copy so live patient history is never mutated—supporting **Forward Sensitivity** (varying e.g. `+5 bpm` while holding `R, C, SV` fixed) and **Inverse Target Fitting** (fitting compatible `R, C` via `scipy.optimize.least_squares` for a supplied target such as `130/85 mmHg`). Neither estimates a causal drug response.
 - **MoBayes-Inspired Safety-First Check-In ([`agents/dialogue.py`](agents/dialogue.py), [`twin/care.py`](twin/care.py)):** Separates deterministic care rules from phrasing—screening urgent red-flag symptoms first, offering culturally relevant Nigerian salt/seasoning-cube guidance, and deferring automatically on pregnancy, kidney disease, or activity restrictions.
-- **Zero-PHI Constrained LLM Composer ([`agents/narrative.py`](agents/narrative.py), [`app/services/narratives.py`](app/services/narratives.py)):** Cloud LLMs (Gemini 4 primary → Groq Qwen failover → local deterministic rules) **never receive patient IDs, names, or raw numbers**. They arrange only pre-approved clause templates containing `{placeholders}`; `_verify()` parses every exact clause boundary (blocking hallucinations and flipped directions like "rose" vs "fell") before local solver values are injected. Urgent cases bypass cloud LLMs completely.
+- **De-Identified Grounded Synthesis & 4-Gate Verification ([`agents/narrative.py`](agents/narrative.py), [`app/services/narratives.py`](app/services/narratives.py)):** Hosted LLMs (**Gemini 4 Hydrogen → SubQ Savant 1.4 → Groq Qwen → local deterministic rules**) receive **only** an anonymized JSON hemodynamic fact sheet—never patient names, IDs, dates of birth, phones, or clinic identifiers—and urgent/red-flag cases bypass cloud LLMs entirely. Every completion passes `_verify_grounded()` inside `FallbackLLMClient.checked_json()` for (1) strict JSON schema/key integrity, (2) zero prescribing/dosing directives, (3) numeric grounding (`verify_numeric_claims()`), and (4) directional consistency (`_check_direction()`, rejecting reversed SBP/DBP trends).
 
 ---
 
-## 6. Multi-Hospital Benchmark Results
+## 6. Paired Multi-Hospital Benchmark Evaluation
 
-To prevent optimistic bias, [`benchmark/cardiosynx_audit.py`](benchmark/cardiosynx_audit.py) audits frozen production weights on **identical held-out recording windows** across two independent arterial-line cohorts (**MIMIC-BP**: 230 held-out US ICU patients, 6,668 scored windows; **VitalDB**: 30 held-out surgical patients with full clinical EHR, 242 scored windows), using each person's first stored arterial reading as an intake proxy (excluded from scoring):
+### A. Primary Paired Evaluation (Current Protocol)
 
-| Method (Identical Scored Windows) | MIMIC-BP Window / Patient RMSE | MIMIC-BP SBP / DBP MAE | VitalDB Window / Patient RMSE | VitalDB Within-Person SBP / DBP *r* |
-| :--- | :---: | :---: | :---: | :---: |
-| Repeat Initial Intake BP | `15.67 / 12.04 mmHg` | `14.53 / 7.94 mmHg` | `26.37 / 22.21 mmHg` | Constant (0 tracking) |
-| Sensor-Only (`v2`, 12 inputs) | `14.52 / 10.33 mmHg` | `13.44 / 8.98 mmHg` | `25.46 / 19.90 mmHg` | `-0.122 / 0.060` |
-| Analytic Bayesian Fusion (bench. Q) | `14.14 / 9.67 mmHg` | `13.68 / 8.00 mmHg` | `21.91 / 16.34 mmHg` | `-0.170 / -0.027` |
-| Linear Intake BP + HR Baseline | **`12.93 / 8.17 mmHg`** | `12.50 / 7.14 mmHg` | `17.93 / 11.63 mmHg` | Constant (0 tracking) |
-| **CardioSynX `v2b` (21-input Paired)** | `13.15 / 8.40 mmHg` | `12.60 / 7.43 mmHg` | **`16.11 / 11.32 mmHg`** | **`0.614 / 0.702` (Tracks Shift)** |
+[`benchmark/cardiosynx_audit.py`](benchmark/cardiosynx_audit.py) evaluates frozen production weights on **identical held-out recording windows** across two independent arterial-line cohorts after reserving each patient's first stored arterial reference as an intake calibration proxy and excluding that anchor window from scoring:
+- **MIMIC-BP (paired set):** 230 held-out US ICU patients, **6,668 scored windows** (`6,898` total segments minus 1 anchor per patient).
+- **VitalDB (paired set):** 30 held-out surgical patients with full clinical EHR, **242 scored windows** (`272` total segments minus 1 anchor per patient). *Note: other VitalDB patients contributed to `v2b` training; these 30 test patients are patient-disjoint from training.*
 
-![Promoted CardioSynX v2 Multi-Hospital Benchmark Results on MIMIC-BP and External VitalDB](assets/fig5_v2_benchmark_results.png)
+| Method (Identical Scored Windows) | MIMIC-BP Window / Patient RMSE | MIMIC-BP SBP / DBP MAE | VitalDB Window / Patient RMSE | VitalDB SBP / DBP MAE | VitalDB Within-Person SBP / DBP *r* |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| Repeat Initial Intake BP | `15.67 / 12.04 mmHg` | `14.53 / 7.94 mmHg` | `26.37 / 22.21 mmHg` | `19.94 / 11.48 mmHg` | Constant (`0`) |
+| Sensor-Only (`v2`, 12 inputs) | `14.52 / 10.33 mmHg` | `13.44 / 8.98 mmHg` | `25.46 / 19.90 mmHg` | `22.85 / 12.75 mmHg` | `-0.122 / 0.060` |
+| Analytic Bayesian Fusion (bench. Q) | `14.14 / 9.67 mmHg` | `13.68 / 8.00 mmHg` | `21.91 / 16.34 mmHg` | `17.25 / 10.47 mmHg` | `-0.170 / -0.027` |
+| Linear Intake BP + HR Baseline | **`12.93 / 8.17 mmHg`** | `12.50 / 7.14 mmHg` | `17.93 / 11.63 mmHg` | `16.55 / 9.92 mmHg` | Constant (`0`) |
+| **CardioSynX `v2b` (21-input Paired)** | `13.15 / 8.40 mmHg` | `12.60 / 7.43 mmHg` | **`16.11 / 11.32 mmHg`** | `15.01 / 8.58 mmHg` | **`0.614 / 0.702`** |
 
-**Verified Engineering & Scientific Takeaways:**
-- **Cross-Hospital Gains:** `v2b` lowers combined per-window RMSE by **1.37 mmHg (`−9.4%`)** vs. sensor-only on MIMIC-BP and by **9.35 mmHg (`−36.7%`)** on VitalDB, beats the intake-only linear baseline by **1.82 mmHg** on dynamic VitalDB surgical cases while tracking within-person BP shifts (*r* = `0.614` SBP / `0.702` DBP), and achieves heart-rate correlation ***r* = `0.980`** (MIMIC-BP) / **`0.991`** (VitalDB).
-- **Cross-Device Hardening:** External VitalDB testing exposed a `−24.96 mmHg` prior calibration bias and `+46.8σ` optical PPG gain shift—resolved via exact 28-step Windkessel inversion (`< 1 mmHg` cuff fit) and `±5σ` gain-invariant retraining.
-- **Tiny CPU Footprint & Parity:** MindSpore 2.9 `.ckpt` ↔ pure-NumPy `.npz` archives total **`71,944 bytes` (`71.9 KB`)** with max relative difference **`≤ 2.00 × 10⁻⁵`**, booting the full FastAPI service at **`166.9 MB` RSS** with zero GPU.
-- **Honest Research Boundary:** On MIMIC-BP, the static intake-BP+HR baseline narrowly edges `v2b` by `0.22 mmHg`, and `v2b` reproduces `~31–33%` of within-person SBP standard deviation. Prospective Nigerian primary-care validation paired with independent standardized cuffs ([ESH cuffless recommendations](https://pubmed.ncbi.nlm.nih.gov/37303198/)) is required before clinical decision use.
+**Key Paired-Evaluation Findings & Explicit Limitations:**
+- **VitalDB Paired Comparison:** `v2b` lowers combined window-level BP RMSE by **10.1%** (`17.93 → 16.11 mmHg`, `-1.82 mmHg`) against the linear intake-BP + HR baseline and by **36.7%** (`25.46 → 16.11 mmHg`) against the sensor-only model.
+- **Within-Person Correlation (Not Prediction Accuracy):** On VitalDB paired windows, `v2b` shows within-person longitudinal correlation of **SBP *r* = `0.614`** and **DBP *r* = `0.702`** (providing an initial basis for investigating longitudinal tracking, whereas static intake regressions have zero within-person correlation). On MIMIC-BP, the linear intake-BP + HR baseline narrowly outperforms `v2b` by `0.22 mmHg` (`12.93` vs. `13.15 mmHg`), and `v2b` captures only `~31–33%` of observed within-person SBP standard deviation in both cohorts.
+- **Heart-Rate Tracking:** Pearson correlation with reference heart rate is ***r* = `0.980`** (MIMIC-BP) and **`0.991`** (VitalDB).
+- **Stroke-Volume Recovery Limitation:** In synthetic parameter-recovery checks (`R r = 0.702`, `C r = 0.949`, `HR r = 0.968`, **`SV r = 0.018`**), stroke volume recovery is weak; the current model does **not** reliably estimate stroke volume, and `R`, `C`, and `SV` remain unvalidated model intermediates.
+- **Cross-Device Hardening & Exact Serving Parity:** Input `±5σ` clamping + gain-jitter training resolved a `+46.8σ` optical PPG amplitude shift across monitors, and closed-form 28-step Windkessel inversion removed a `−24.96 mmHg` cuff-prior bias. Exported pure-NumPy serving files total **approximately 72 KB (`71,944 bytes`)** across three SHA-256-pinned files (`cardiosynx_weights.npz`: `48,794 B`, `cardiosynx_sensor_weights.npz`: `22,554 B`, `deploy_feature_stats.npz`: `596 B`) with MindSpore 2.9 ↔ NumPy max relative parity **`≤ 2.00 × 10⁻⁵`**.
 
-> **Research Prototype Only:** CardioSynX is not a cleared medical device. Always confirm blood pressure and clinical management decisions with a validated cuff and qualified clinician.
+### B. Historical Benchmark Archive (Pre-Category-Fix Run — Kept Separate)
+
+> *Do not compare these historical figures directly with Section 6A above.* The earlier run in `artifacts/benchmarks/latest_benchmark.json` predates the mixed-BP category ordering fix in `ehr/clinical_scores.py`, scored calibration-free sets separately (`6,898` MIMIC-BP segments and `272` VitalDB segments, including each patient's anchor window), and reported patient-averaged RMSE against a historical population-mean baseline rather than the paired linear intake-BP + HR baseline.
+
+- **Historical Patient-Level Combined BP RMSE:** MIMIC-BP `8.39 mmHg` (vs. `11.08 mmHg` population mean) and VitalDB `11.29 mmHg` (vs. `17.46 mmHg` historical population mean — a **35.3%** historical reduction against that population baseline, separate from the **10.1%** paired VitalDB window-level improvement against the linear intake baseline in Section 6A).
+
+<details>
+<summary><strong>View Historical Benchmark Chart (Pre-Category-Fix Archive)</strong></summary>
+
+![Historical Pre-Fix CardioSynX v2 Benchmark Archive](assets/fig5_v2_benchmark_results.png)
+
+*Historical archive chart predating the mixed-BP category fix and paired linear-baseline audit; retained for reproducibility only. BHS grading and population-mean comparisons are excluded from current headline claims pending prospective clinical validation.*
+
+</details>
+
+> **Research Prototype Only:** CardioSynX is not a cleared medical device. Prospective validation using the intended hardware, independent standardized upper-arm cuffs ([ESH cuffless recommendations](https://pubmed.ncbi.nlm.nih.gov/37303198/)), and repeated clinic visits is required before clinical decision use.
 
 ---
 
 ## 7. Built for Real-World Constraints and Huawei Cloud
 
-| Constraint | CardioSynX Architecture | Huawei Cloud 1-to-1 Transition Target |
+| Constraint | Current Implementation / Target | Verification Status & Huawei Cloud Transition Target |
 | :--- | :--- | :--- |
-| **Equipment Cost** | Shared `< $60` box (`~₦90k` BOM; `~$0.10–$0.20` parts/visit over 300–600 scans, `$0` patient outlay) | Offline MindSpore 2.9 training → **ModelArts + MindSpore Lite** |
-| **Compute & RAM** | `71.9 KB` pure-NumPy weights, `166.9 MB` startup RSS on 512 MB CPU host | **Elastic Cloud Server (ECS) / CCE + APIG** |
-| **Offline & Idempotency** | AES-GCM encrypted SQLite queue ([`sensor/offline.py`](sensor/offline.py)) + `15.1 KB` `CTB1` frames | **RDS for PostgreSQL + DCS for Redis + OBS (SSE-KMS)** |
-| **Non-Smartphone Access** | Automated SMS return-visit reminders + `~17–22 KB` vector referral PDF | **KooMessage (SMS) + FunctionGraph + ModelArts Studio** |
-| **DevOps & Quality** | `99/99` slim API tests, `20/20` DBStore tests, SHA-256 artifact manifest | **CodeArts Agent + Build/Pipeline/Deploy + SWR + LTS** |
+| **Equipment Cost** | Shared ECG+PPG sensor kit with a **target BOM below USD 60** (design target, not achieved clinical cost savings) | Local assembly, consumables, and cost per completed follow-up to be measured in pilot; offline MindSpore 2.9 → **ModelArts + MindSpore Lite** |
+| **Compute & RAM** | **~72 KB (`71,944 B`)** across 3 NumPy/stats files; **512 MB slim deployment configuration** (`214.8 MB` measured local peak working set across the 49-check clinic rehearsal + PDF) | Peak RAM under concurrent multi-user clinic traffic still to be measured on production host → **ECS / CCE + APIG** |
+| **Offline & Idempotency** | AES-GCM encrypted SQLite queue ([`sensor/offline.py`](sensor/offline.py)) + `15.1 KB` `CTB1` frames | Tested across Python queue restarts; Android Keystore/WorkManager port planned → **RDS for PostgreSQL + DCS for Redis + OBS (SSE-KMS)** |
+| **Non-Smartphone Access** | Configurable SMS return-visit reminders + `~17–22 KB` vector referral PDF | Sandbox verified; live carrier delivery, consent & local-language review pending → **KooMessage + FunctionGraph + ModelArts Studio** |
+| **DevOps & Quality** | `99/99` slim API tests, `20/20` DBStore migration tests, 49-check rehearsal, SHA-256 artifact manifest | Transition target: **CodeArts Agent + Build/Pipeline/Deploy + SWR + LTS** |
 
 ---
 
@@ -162,7 +180,7 @@ To prevent optimistic bias, [`benchmark/cardiosynx_audit.py`](benchmark/cardiosy
 | [`fusion/`](fusion/) | Quality-weighted 4D Gaussian precision fusion (`bayesian_fusion.py`) |
 | [`physiology/`](physiology/) | Canonical 2-element numerical Windkessel ODE solver (`numerical_windkessel.py`) shared across training, live inference, and what-if simulation |
 | [`twin/`](twin/) | Event-sourced longitudinal Digital Twin (`engine.py`), deterministic WHO HEARTS care engine (`care.py`), pure-NumPy / MindSpore serving entry point (`sensor_observation.py`), and Kalman state filter |
-| [`agents/`](agents/) | Zero-PHI constrained narrative composer (`narrative.py`), safety-first interview policy (`dialogue.py`), and Gemini 4 / Groq failover client (`agent_two.py`) |
+| [`agents/`](agents/) | De-identified grounded narrative synthesizer & 4-gate verifier (`narrative.py`), safety-first interview policy (`dialogue.py`), and Gemini 4 / SubQ Savant / Groq failover client (`agent_two.py`) |
 | [`training/`](training/) | Offline MindSpore 2.9 training pipelines for sensor-only (`train_sensor_model.py`) and multi-hospital prior-aware (`train_prior_aware_real.py`) models |
 | [`benchmark/`](benchmark/) | Matched multi-hospital evaluation suite (`cardiosynx_audit.py`, `run_benchmark.py`) across `MIMIC-BP`, `VitalDB`, `PulseDB`, `synthetic`, and `--suite hardware` `.ctb1` pilots |
 | [`deployment/`](deployment/) | 12-factor config, SHA-256 [`artifact_manifest.json`](deployment/artifact_manifest.json), hosted LLM router (`hosted.py`), OBS/S3 hooks, and `/health/live` + `/health/ready` checks |
@@ -175,7 +193,7 @@ To prevent optimistic bias, [`benchmark/cardiosynx_audit.py`](benchmark/cardiosy
 
 ## 9. Quick Start, Testing and Operational Guides
 
-### Run Locally in Slim 512 MB Mode (No Docker or MindSpore Needed)
+### Run Locally in 512 MB Slim Deployment Configuration (No Docker or MindSpore Needed)
 
 ```powershell
 pip install -r requirements-render.txt
@@ -235,12 +253,12 @@ For isolated synthetic clinics, set `CARDIOTWIN_UNPAIRED_TEST_HOSPITALS` to a co
 </details>
 
 <details>
-<summary><strong>Hosted Zero-PHI Narrative Generation Configuration</strong></summary>
+<summary><strong>Hosted Grounded Narrative Generation Configuration</strong></summary>
 
-Set `LLM_API_ENABLED=true`, `CARDIOSYNX_AI_NARRATIVES=true`, and `LLM_PROVIDER=auto` with `GEMINI_API_KEY` and `GROQ_API_KEY` configured as backend secrets:
+Set `LLM_API_ENABLED=true`, `CARDIOSYNX_AI_NARRATIVES=true`, and `LLM_PROVIDER=auto` with your provider API keys (`GEMINI_API_KEY`, `SUBQ_API_KEY`, `GROQ_API_KEY`) configured as backend secrets:
 
-- **Failover Order:** Gemini 4 Hydrogen → Qwen on Groq → Gemini 4 Neon (via `GEMINI_FALLBACK_MODEL`) → local deterministic rules. Transient primary outages prioritize backups for 30 seconds.
-- **Verification:** Inspect `components.llm_api.route` on `GET /health/ready`, or run `python -m deployment.check_narratives` to verify live structured responses with synthetic placeholders (no patient records opened).
+- **Failover Order:** Google Gemini 4 Hydrogen (`gemini-4-hydrogen`) → SubQ Savant 1.4 (`subq-savant-1.4`) → Groq Qwen (`qwen/qwen3.8-27b`) → optional explicit `GEMINI_FALLBACK_MODEL` → local deterministic rules. Transient primary outages prioritize backups for 30 seconds.
+- **Privacy & Verification:** Cloud LLMs receive only an anonymized JSON hemodynamic fact sheet (no patient IDs, names, DOB, phone, or clinic metadata). Every reply must pass all 4 fail-closed checks in `_verify_grounded()` (schema integrity, anti-prescribing filter, `verify_numeric_claims()`, and SBP/DBP `_check_direction()`). Inspect `components.llm_api.route` on `GET /health/ready`, or run `python -m deployment.check_narratives` with synthetic facts.
 - **Opt-Out & Attribution:** Display `source` / `model` (or `validation_status.explanation_source`) from responses; pass `?ai=false` on analysis, reports, dossier, PDF, or what-if requests (or set `CARDIOSYNX_AI_NARRATIVES=false`) to force deterministic local phrasing. Ambiguous free-text simulation parsing requires explicit opt-in (`CARDIOSYNX_ALLOW_LANGUAGE_PARSER=true` + `use_language_parser=true`) and user confirmation.
 
 </details>

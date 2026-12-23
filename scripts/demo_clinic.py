@@ -4,7 +4,6 @@ import base64
 import hashlib
 import json
 import os
-from pathlib import Path
 import secrets
 import socket
 import subprocess
@@ -12,8 +11,10 @@ import sys
 import tempfile
 import threading
 import time
-from urllib.parse import urlencode
 import uuid
+from contextlib import contextmanager, nullcontext
+from pathlib import Path
+from urllib.parse import urlencode
 
 import httpx
 import uvicorn
@@ -39,7 +40,10 @@ def register(client, role):
     }
     if role == "staff":
         profile["hospital_name"] = "Synthetic Demo Clinic"
-    session = client.post("/auth/register", json=profile).raise_for_status().json()
+    created = client.post("/auth/register", json=profile).raise_for_status().json()
+    login = {key: profile[key] for key in ("email", "password")}
+    session = client.post("/auth/login", json=login).raise_for_status().json()
+    require(session["user"]["id"] == created["user"]["id"], "Login mismatch")
     client.headers["Authorization"] = "Bearer " + session["access_token"]
     return session["user"], (profile["email"], profile["password"])
 
@@ -82,41 +86,55 @@ def stream(doctor, phone, pid, samples, *, repeat=False):
     def read(ws):
         return json.loads(ws.recv(timeout=10))
 
-    with open_socket(doctor, "subscriber") as monitor, open_socket(phone, "publisher") as source:
-        for ws in (monitor, source):
-            require(read(ws)["type"] == "connected", "Stream login failed")
+    subscriber = nullcontext() if repeat else open_socket(doctor, "subscriber")
+    with subscriber as monitor, open_socket(phone, "publisher") as source:
+        require(read(source)["type"] == "connected", "Publisher login failed")
+        if monitor:
+            require(read(monitor)["type"] == "connected", "Subscriber login failed")
         while True:
             start = time.monotonic()
             for end in range(STEP, 30 * RATE + 1, STEP):
                 if repeat:
                     time.sleep(max(0, start + end / RATE - time.monotonic()))
                 frame = {key: values[max(0, end - 400):end].tolist() for key, values in samples.items()}
-                source.send(json.dumps({"type": "telemetry", **frame, "vitals": {"hr_bpm": 74}}))
-                require(read(source)["subscribers_reached"] >= 1, "Stream was not relayed")
+                source.send(json.dumps({"type": "telemetry", "simulated": True, **frame,
+                                        "vitals": {"hr_bpm": 74}}))
+                ack = read(source)
+                require(ack["status"] == "relayed", "Stream not acknowledged")
+                if not monitor:
+                    continue
+                require(ack["subscribers_reached"] >= 1, "Stream was not relayed")
                 received = read(monitor)
-                require(received["patient_id"] == pid and all(received[k] == v for k, v in frame.items()),
+                require(received["patient_id"] == pid and received["simulated"] is True
+                        and all(received[k] == v for k, v in frame.items()),
                         "Mismatched patient or waveform")
             if not repeat:
                 return
 
 
-def visit(doctor, phone, pid, device, captured, sbp, dbp, seed, verify_stream=False):
+def visit(doctor, phone, pid, device, captured, sbp, dbp, seed, verify_stream=False,
+          *, record_id=None, packet_id=None):
     from sensor.binary_packet import encode_packet
 
     record = doctor.post("/ehr/records", json={
-        "patient_id": pid, "measurement_timestamp": captured - 300,
+        "patient_id": pid, "record_id": record_id, "measurement_timestamp": captured - 300,
+        "source": "synthetic_demo",
         "structured_static": {"sbp": sbp, "dbp": dbp, "heart_rate": 73, "age": 54,
                               "sex": "M", "creatinine": 1.1, "total_chol": 176, "hdl": 55},
         "care_context": {"bp_source": "clinic_cuff", "symptoms": []},
     }).raise_for_status().json()
     require(record["status"] == "validated" and record["bp_prior_status"] == "eligible",
             "EHR prior ineligible")
-    doctor.post("/ehr/priors", json={"patient_id": pid, "record_id": record["record_id"]}).raise_for_status()
+    prior = doctor.post("/ehr/priors", json={
+        "patient_id": pid, "record_id": record["record_id"],
+    }).raise_for_status().json()
+    require(prior["record_id"] == record["record_id"] and prior["quality"] > 0 and prior["mean"],
+            "EHR prior unavailable")
     samples = signals(seed)
     if verify_stream:
         stream(doctor, phone, pid, samples)
     packet = encode_packet(samples["ecg"], samples["ppg"], patient_id=pid, device_id=device,
-                           packet_id=str(uuid.uuid4()), sample_rate_hz=RATE,
+                           packet_id=packet_id or str(uuid.uuid4()), sample_rate_hz=RATE,
                            capture_start_us=int(captured * 1_000_000))
     digest = hashlib.sha256(packet).hexdigest()
     upload = phone.post("/sensor/uploads", content=packet, headers={
@@ -171,6 +189,11 @@ def review(doctor, phone, pid, samples, upload):
         "rate": RATE, "cuff": [cuff["sbp"], cuff["dbp"]], "estimate": upload["pressures"],
         "baseline": baseline["pressures"], "scenario": sim["scenario"]["pressures"],
         "series": chart["series"], "source": sim["validation_status"]["explanation_source"],
+        "patient": patient["report"]["patient_summary"]["text"],
+        "doctor": analysis["report"]["clinician_summary"]["text"],
+        "patientSource": patient["validation_status"]["explanation_source"],
+        "doctorSource": analysis["validation_status"]["explanation_source"],
+        "explanation": sim["explanation"],
         "pdf": base64.b64encode(pdf.content).decode("ascii"),
     }
     template = Path(__file__).with_suffix(".html").read_text(encoding="utf-8")
@@ -178,13 +201,14 @@ def review(doctor, phone, pid, samples, upload):
         template.replace("__DEMO_DATA__", json.dumps(data, separators=(",", ":")).replace("<", "\\u003c")),
         encoding="utf-8")
     (OUTPUT / "Synthetic-dossier.pdf").write_bytes(pdf.content)
-    print("PASS • 3 visits with EHR priors, 150 live frames, CTB1 history, both summaries, "
+    print("PASS - 3 visits with EHR priors, 150 live frames, CTB1 history, both summaries, "
           "comparison, promotion, unchanged twin and doctor PDF", flush=True)
 
 
-def run(args, tmp):
+@contextmanager
+def local_server(tmp, *, port=0, allow_ai=False, web_root=None):
     # Override runtime settings before importing the application or running migrations.
-    ai = "true" if args.ai else "false"
+    ai = "true" if allow_ai else "false"
     os.environ.update(
         DATABASE_URL="sqlite:///" + (tmp / "demo.sqlite").as_posix(),
         CARDIOTWIN_AUTH_REQUIRED="true", CARDIOTWIN_JWT_SECRET=secrets.token_urlsafe(48),
@@ -203,8 +227,13 @@ def run(args, tmp):
 
     require(settings.auth_required and settings.database_url == os.environ["DATABASE_URL"],
             "Local isolation check failed")
+    if web_root and (web_root / "index.html").is_file():
+        from fastapi.staticfiles import StaticFiles
+
+        # Only this private loopback process serves an optional Expo web export.
+        app.mount("/", StaticFiles(directory=web_root, html=True), name="demo-web")
     with socket.socket() as sock:
-        sock.bind(("127.0.0.1", 0 if args.check else args.port))
+        sock.bind(("127.0.0.1", port))
         url = "http://127.0.0.1:" + str(sock.getsockname()[1])
         server = uvicorn.Server(uvicorn.Config(app, log_level="error", access_log=False))
         thread = threading.Thread(target=server.run, kwargs={"sockets": [sock]}, daemon=True)
@@ -215,22 +244,27 @@ def run(args, tmp):
                     break
                 time.sleep(0.05)
             require(server.started, "Demo server failed to start")
-            options = dict(base_url=url, timeout=95, trust_env=False)
-            with httpx.Client(**options) as doctor, httpx.Client(**options) as phone:
-                pid, device, doc_login, phone_login = setup(doctor, phone)
-                captured = time.time() - 90
-                for days, sbp, dbp, seed in [(14, 128, 84, 110), (7, 124, 82, 111), (0, 120, 80, 112)]:
-                    samples, upload = visit(doctor, phone, pid, device, captured - days * 86400,
-                                            sbp, dbp, seed, verify_stream=days == 0)
-                review(doctor, phone, pid, samples, upload)
-                if not args.check:
-                    print("Local synthetic clinic", url, "\nDoctor login", *doc_login,
-                          "\nPatient login", *phone_login, "\nReplaying the last capture. Ctrl+C to stop.", flush=True)
-                    stream(doctor, phone, pid, samples, repeat=True)
+            yield url
         finally:
             server.should_exit = True
             thread.join(10)
             dispose()
+
+
+def run(args, tmp):
+    with local_server(tmp, port=0 if args.check else args.port, allow_ai=args.ai) as url:
+        options = dict(base_url=url, timeout=95, trust_env=False)
+        with httpx.Client(**options) as doctor, httpx.Client(**options) as phone:
+            pid, device, doc_login, phone_login = setup(doctor, phone)
+            captured = time.time() - 90
+            for days, sbp, dbp, seed in [(14, 128, 84, 110), (7, 124, 82, 111), (0, 120, 80, 112)]:
+                samples, upload = visit(doctor, phone, pid, device, captured - days * 86400,
+                                        sbp, dbp, seed, verify_stream=days == 0)
+            review(doctor, phone, pid, samples, upload)
+            if not args.check:
+                print("Local synthetic clinic", url, "\nDoctor login", *doc_login,
+                      "\nPatient login", *phone_login, "\nReplaying the last capture. Ctrl+C to stop.", flush=True)
+                stream(doctor, phone, pid, samples, repeat=True)
 
 
 if __name__ == "__main__":

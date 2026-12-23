@@ -327,16 +327,13 @@ def _build_cardiologist_narrative(patient_id: str,
     hr_val = hemodynamics["heart_rate_bpm"]
     sv_val = hemodynamics["stroke_volume_ml"]
     co_val = hemodynamics["cardiac_output_l_per_min"]
-    bp_cat = hemodynamics["bp_category"]
-
     findings_parts = [
         opening or (
             f"The longitudinal filter estimates BP at "
-            f"{sbp:.1f}/{dbp:.1f} mmHg (MAP {map_p:.1f} mmHg, PP {pp:.1f} mmHg; {bp_cat}), "
+            f"{sbp:.1f}/{dbp:.1f} mmHg (MAP {map_p:.1f} mmHg, PP {pp:.1f} mmHg), "
             f"HR {hr_val:.1f} bpm, SV {sv_val:.1f} mL, and CO {co_val:.2f} L/min."
         ),
-        f"Latent vascular estimates show R = {r_val:.2f} mmHg*s/mL and C = {c_val:.2f} mL/mmHg "
-        f"({compliance['category']}).",
+        f"The model estimates R at {r_val:.2f} mmHg*s/mL and C at {c_val:.2f} mL/mmHg.",
     ]
     if ptt["available"]:
         findings_parts.append(
@@ -355,7 +352,7 @@ def _build_cardiologist_narrative(patient_id: str,
     if renal["egfr_ckd_epi_2021"] is not None:
         ehr_bits.append(
             f"creatinine {renal['creatinine_mg_dl']} mg/dL, eGFR {renal['egfr_ckd_epi_2021']:.1f} "
-            "mL/min/1.73m2. Chronicity is unconfirmed"
+            "mL/min/1.73m2 (chronicity has not been established)"
         )
     if ascvd is not None:
         ehr_bits.append(f"10-year ASCVD risk {ascvd:.1f}%")
@@ -369,7 +366,7 @@ def _build_cardiologist_narrative(patient_id: str,
         findings_parts.append("No renal or lipid panel correlates currently recorded in EHR.")
 
     impressions = [
-        f"1) {bp_cat} hemodynamic profile ({sbp:.1f}/{dbp:.1f} mmHg, MAP {map_p:.1f} mmHg). Confirm with a validated cuff.",
+        f"1) Estimated BP {sbp:.1f}/{dbp:.1f} mmHg (MAP {map_p:.1f} mmHg). Confirm with a validated cuff.",
         f"2) {compliance['category']} (C = {c_val:.2f} mL/mmHg)"
         + (f", mean pulse arrival time {ptt['mean_ptt_ms']} ms." if ptt["available"] else "; no arrival timing series on file."),
     ]

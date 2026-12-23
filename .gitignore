@@ -59,6 +59,7 @@ easyocr/
 /submission/
 *.md
 !README.md
+!/scripts/demo_clinic.md
 *.[dD][oO][cC]
 *.[dD][oO][cC][xX]
 *.[dD][oO][cC][mM]

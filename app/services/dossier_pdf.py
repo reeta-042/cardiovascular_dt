@@ -252,7 +252,7 @@ def render_cardiologist_dossier_pdf(dossier: Dict[str, Any]) -> bytes:
     pdf.set_xy(margin, 16.5)
     pdf.set_font("Helvetica", "I", 7.3)
     pdf.set_text_color(74, 85, 104)
-    pdf.cell(95, 3.5, "Research estimate  /  Specialist review required")
+    pdf.cell(95, 3.5, "Specialist review required")
 
     hosp_name = patient.get("hospital_name") or dossier.get("hospital_id") or "Referring Clinic"
     pdf.set_xy(margin + content_w - 78, 9.5)
@@ -266,7 +266,8 @@ def render_cardiologist_dossier_pdf(dossier: Dict[str, Any]) -> bytes:
     pdf.set_xy(margin + content_w - 78, 16.3)
     source = _safe(narrative_obj.get("source", "deterministic")).replace("_", " ")
     credit = (f"Findings wording assisted by {source.title()}"
-              if narrative_obj.get("mode") == "constrained_composition" else f"Narrative from {source}")
+              if narrative_obj.get("mode") in ("grounded_synthesis", "constrained_composition")
+              else "Rule-based findings")
     pdf.cell(78, 3.2, credit, align="R")
 
     pdf.set_draw_color(27, 73, 101)
@@ -280,7 +281,7 @@ def render_cardiologist_dossier_pdf(dossier: Dict[str, Any]) -> bytes:
     pdf.set_text_color(20, 28, 38)
     pdf.cell(
         content_w, 4.0,
-        "Recorded history and filtered Windkessel estimates  |  Clinical confirmation required",
+        "Recorded history and filtered Windkessel estimates",
     )
 
     # 3. 2-Column Patient / Referral Metadata Grid
@@ -366,8 +367,8 @@ def render_cardiologist_dossier_pdf(dossier: Dict[str, Any]) -> bytes:
     rows = [
         (("Filtered BP:", bp_str), ("Resistance (R):", _fmt_num(hemo.get("R_systemic_resistance"), 2, " mmHg*s/mL")), ("Heart Rate:", _fmt_num(hemo.get("heart_rate_bpm"), 1, " bpm"))),
         (("MAP / PP:", map_pp), ("Compliance (C):", _fmt_num(hemo.get("C_arterial_compliance"), 2, " mL/mmHg")), ("Stroke Volume:", _fmt_num(hemo.get("stroke_volume_ml"), 1, " mL"))),
-        (("BP Category:", hemo.get("bp_category") or "N/A"), ("R / C status:", "Unverified"), ("Cardiac Output:", _fmt_num(hemo.get("cardiac_output_l_per_min"), 2, " L/min"))),
-        (("Cuff comparison:", "See history"), ("Source:", "Twin filter"), ("PAT / Dipping:", f"{ptt_str} | {dip_str}")),
+        (("BP source:", "Twin filter"), ("R / C:", "Model parameters"), ("Cardiac Output:", _fmt_num(hemo.get("cardiac_output_l_per_min"), 2, " L/min"))),
+        (("Cuff comparison:", "See history"), ("PAT windows:", str(ptt.get("samples_analyzed") or 0)), ("PAT / Dipping:", f"{ptt_str} | {dip_str}")),
     ]
     for left, mid, right in rows:
         _draw_kv(pdf, c1, y, left[0], left[1], cw)

@@ -5,6 +5,7 @@ from __future__ import annotations
 import time
 import unittest
 import uuid
+
 import numpy as np
 from fastapi.testclient import TestClient
 
@@ -202,7 +203,9 @@ class CardiologistDossierApiTests(unittest.TestCase):
         self.assertIn("text", narrative)
         self.assertIn("CARDIOLOGY SPECIALIST CONSULTATION DOSSIER", narrative["text"])
         self.assertNotIn("Severe Arterial Stiffening", narrative["text"])
-        self.assertIn("Confirm with a validated cuff", narrative["text"])
+        self.assertEqual(narrative["text"].count("Confirm with a validated cuff"), 1)
+        self.assertNotIn("Unconfirmed estimate", narrative["text"])
+        self.assertEqual(dossier["hemodynamics"]["bp_category"], "Unconfirmed estimate")
         self.assertIn("care_plan", dossier)
 
     def test_dossier_requires_twin_state(self):
